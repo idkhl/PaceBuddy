@@ -40,26 +40,30 @@ export const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
 
 // --- Input validation (never trust the client: values end up in the LLM prompt) ---
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
 const cleanString = (value: unknown, maxLength: number): string =>
   typeof value === "string" ? value.replace(/[\r\n]+/g, " ").trim().slice(0, maxLength) : "";
 
-export function parseGoalInput(body: any): { value?: GoalInput; error?: string } {
-  const raceDate = cleanString(body?.raceDate, 10);
+export function parseGoalInput(body: unknown): { value?: GoalInput; error?: string } {
+  const data = isRecord(body) ? body : {};
+  const raceDate = cleanString(data.raceDate, 10);
   if (!DATE_RE.test(raceDate) || Number.isNaN(Date.parse(raceDate))) {
     return { error: "Invalid race date" };
   }
 
-  const raceLength = cleanString(body?.raceLength, 40);
+  const raceLength = cleanString(data.raceLength, 40);
   if (!(RACE_LENGTHS as readonly string[]).includes(raceLength)) {
     return { error: "Invalid race length" };
   }
 
-  const sessionsPerWeek = Number(body?.sessionsPerWeek);
+  const sessionsPerWeek = Number(data.sessionsPerWeek);
   if (!Number.isInteger(sessionsPerWeek) || sessionsPerWeek < 1 || sessionsPerWeek > 7) {
     return { error: "Sessions per week must be between 1 and 7" };
   }
 
-  const manual = body?.manualFitness ?? {};
+  const manual = isRecord(data.manualFitness) ? data.manualFitness : {};
   return {
     value: {
       raceDate,
@@ -74,11 +78,12 @@ export function parseGoalInput(body: any): { value?: GoalInput; error?: string }
   };
 }
 
-export function parsePlanInput(body: any): { value?: PlanInput; error?: string } {
+export function parsePlanInput(body: unknown): { value?: PlanInput; error?: string } {
   const goal = parseGoalInput(body);
   if (!goal.value) return { error: goal.error };
 
-  const timeGoal = cleanString(body?.timeGoal, 8);
+  const data = isRecord(body) ? body : {};
+  const timeGoal = cleanString(data.timeGoal, 8);
   if (!TIME_RE.test(timeGoal)) {
     return { error: "Invalid time goal (expected MM:SS or HH:MM:SS)" };
   }

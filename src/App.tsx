@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -24,6 +24,19 @@ import {
 import { format } from "date-fns";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import {
+  distanceKmToRaceLength,
+  formatPace,
+  formatTime,
+  formatTimeGoal,
+  formatTimeGoalInput,
+  predictRiegelTime,
+} from "./lib/running.ts";
+import { parsePlanSections } from "./lib/planParser.ts";
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 /** POST JSON to our API and return the parsed body, throwing the server's error message on failure. */
 async function postJson<T>(url: string, body: unknown): Promise<T> {
@@ -57,17 +70,6 @@ interface StravaActivity {
   }[];
 }
 
-interface StravaZones {
-  heart_rate?: {
-    custom_zones: boolean;
-    zones: { min: number; max: number }[];
-  };
-  pace?: {
-    custom_zones: boolean;
-    zones: { min: number; max: number }[];
-  };
-}
-
 export default function App() {
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -78,7 +80,6 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [isGuest, setIsGuest] = useState(false);
   const [activities, setActivities] = useState<StravaActivity[]>([]);
-  const [zones, setZones] = useState<StravaZones | null>(null);
   const [loading, setLoading] = useState(true);
   
   // Structured Goal State
@@ -113,47 +114,26 @@ export default function App() {
     localStorage.setItem("pacebuddy-theme", isDarkMode ? "dark" : "light");
   }, [isDarkMode]);
 
-  const parsedPlan = useMemo(() => {
-    if (!plan) return { overview: "", weekly: "", tips: "", tipsArray: [] as string[] };
-    
-    const extractSection = (regex: RegExp) => {
-      const match = plan.match(regex);
-      return match ? match[1].trim() : "";
-    };
+  const parsedPlan = useMemo(() => parsePlanSections(plan), [plan]);
 
-    const overview = extractSection(/(?:#+\s*Overview\s*[\r\n]+)([\s\S]*?)(?=\n#+\s*(?:Plan|Tips)|$)/i);
-    const weekly = extractSection(/(?:#+\s*Plan\s*[\r\n]+)([\s\S]*?)(?=\n#+\s*(?:Overview|Tips)|$)/i);
-    const tips = extractSection(/(?:#+\s*Tips\s*[\r\n]+)([\s\S]*?)(?=\n#+\s*(?:Overview|Plan)|$)/i);
-
-    const tipsArray = tips 
-      ? tips.split('\n')
-          .map(t => t.trim())
-          .filter(t => t.startsWith('-') || t.startsWith('*'))
-          .map(t => t.replace(/^[-*]\s*/, ''))
-      : [];
-
-    if (!overview && !weekly && !tips) {
-      return { overview: "", weekly: plan, tips: "", tipsArray: [] }; // Fallback if LLM fails formatting
-    }
-    return { overview, weekly, tips, tipsArray };
-  }, [plan]);
-
-  useEffect(() => {
-    checkAuth();
-
-    // Listen for OAuth success message from popup
-    const handleMessage = (event: MessageEvent) => {
-      // Only trust messages coming from our own origin (the OAuth callback popup)
-      if (event.origin !== window.location.origin) return;
-      if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
-        checkAuth();
+  const fetchActivities = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/strava/activities");
+      if (res.ok) {
+        const data = await res.json();
+        setActivities(data.activities);
+      } else if (res.status === 401) {
+        setIsAuthenticated(false);
       }
-    };
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
+    } catch (err) {
+      console.error("Failed to fetch activities", err);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const checkAuth = async () => {
+  const checkAuth = useCallback(async () => {
     try {
       const res = await fetch("/api/auth/status");
       const data = await res.json();
@@ -168,25 +148,22 @@ export default function App() {
       setIsAuthenticated(false);
       setLoading(false);
     }
-  };
+  }, [fetchActivities]);
 
-  const fetchActivities = async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/strava/activities");
-      if (res.ok) {
-        const data = await res.json();
-        setActivities(data.activities);
-        setZones(data.zones);
-      } else if (res.status === 401) {
-        setIsAuthenticated(false);
+  useEffect(() => {
+    checkAuth();
+
+    // Listen for OAuth success message from popup
+    const handleMessage = (event: MessageEvent) => {
+      // Only trust messages coming from our own origin (the OAuth callback popup)
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
+        checkAuth();
       }
-    } catch (err) {
-      console.error("Failed to fetch activities", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [checkAuth]);
 
   const handleConnect = async () => {
     try {
@@ -214,9 +191,9 @@ export default function App() {
           "Please allow popups for this site to connect your Strava account.",
         );
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("OAuth error:", error);
-      alert(`Failed to initiate connection with Strava. ${error.message || ""}`);
+      alert(`Failed to initiate connection with Strava. ${getErrorMessage(error, "")}`);
     }
   };
 
@@ -225,7 +202,6 @@ export default function App() {
       await fetch("/api/auth/logout", { method: "POST" });
       setIsAuthenticated(false);
       setActivities([]);
-      setZones(null);
       setPlan("");
     } catch (err) {
       console.error("Failed to logout", err);
@@ -244,8 +220,8 @@ export default function App() {
       });
       if (!res.ok) throw new Error("Failed to save plan");
       alert("Plan saved successfully!");
-    } catch (err: any) {
-      alert(err.message || "Could not save plan");
+    } catch (err: unknown) {
+      alert(getErrorMessage(err, "Could not save plan"));
     } finally {
       setSavingPlan(false);
     }
@@ -274,9 +250,9 @@ export default function App() {
       setIsGoalExpanded(false);
       setIsOverviewExpanded(true);
       setCurrentTipIndex(0);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Error generating plan:", err);
-      alert(`Failed to generate plan: ${err?.message || "Unknown error"}. Please try again.`);
+      alert(`Failed to generate plan: ${getErrorMessage(err, "Unknown error")}. Please try again.`);
     } finally {
       setGeneratingPlan(false);
     }
@@ -286,21 +262,11 @@ export default function App() {
   const recentMinutesValue = Number(calcRecentMinutes || 0);
   const recentSecondsValue = Number(calcRecentSeconds || 0);
   const recentTimeSecs = recentHoursValue * 3600 + recentMinutesValue * 60 + recentSecondsValue;
-  let estimatedTimeSecs = 0;
-  let estimatedPaceSecs = 0;
-  if (recentTimeSecs > 0 && calcRecentDist > 0 && calcTargetDist > 0) {
-    estimatedTimeSecs = recentTimeSecs * Math.pow(calcTargetDist / calcRecentDist, 1.06);
-    estimatedPaceSecs = estimatedTimeSecs / calcTargetDist;
-  }
-
-  const formatTime = (totalSecs: number) => {
-    if (!totalSecs || isNaN(totalSecs)) return "--:--";
-    const h = Math.floor(totalSecs / 3600);
-    const m = Math.floor((totalSecs % 3600) / 60);
-    const s = Math.floor(totalSecs % 60);
-    if (h > 0) return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-    return `${m}:${s.toString().padStart(2, "0")}`;
-  };
+  const { estimatedTimeSecs, estimatedPaceSecs } = predictRiegelTime(
+    recentTimeSecs,
+    calcRecentDist,
+    calcTargetDist,
+  );
 
   const applyCalculatorToGoal = () => {
     if (!estimatedTimeSecs) {
@@ -308,16 +274,8 @@ export default function App() {
       return;
     }
 
-    let lengthStr = "5k";
-    if (calcTargetDist === 10) lengthStr = "10k";
-    if (calcTargetDist === 21.0975) lengthStr = "Half Marathon (Semi)";
-    if (calcTargetDist === 42.195) lengthStr = "Marathon";
-
-    // Always HH:MM:SS so it matches the Time Goal input mask (avoids "25:00" being read as 25 hours)
-    const total = Math.round(estimatedTimeSecs);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    setRaceLength(lengthStr);
-    setTimeGoal(`${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`);
+    setRaceLength(distanceKmToRaceLength(calcTargetDist));
+    setTimeGoal(formatTimeGoal(estimatedTimeSecs));
     setShowCalculator(false);
   };
 
@@ -336,7 +294,7 @@ export default function App() {
         manualFitness,
       });
       setTimeGoal(time);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to suggest time", err);
       alert("Failed to suggest a time. Please enter one manually or try again.");
     } finally {
@@ -511,14 +469,7 @@ export default function App() {
                 <input
                   type="text"
                   value={timeGoal}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '');
-                    let formatted = '';
-                    if (digits.length > 0) formatted += digits.substring(0, 2);
-                    if (digits.length > 2) formatted += ':' + digits.substring(2, 4);
-                    if (digits.length > 4) formatted += ':' + digits.substring(4, 6);
-                    setTimeGoal(formatted);
-                  }}
+                  onChange={(e) => setTimeGoal(formatTimeGoalInput(e.target.value))}
                   placeholder="HH:MM:SS (e.g. 00:45:00)"
                   maxLength={8}
                   className="w-full p-3.5 rounded-xl border-2 border-foreground focus:outline-none focus:ring-0 focus:shadow-primary focus:-translate-y-1 bg-white transition-all text-sm font-bold text-foreground font-mono"
@@ -812,10 +763,7 @@ export default function App() {
                           <span className="text-[10px] text-foreground/50 font-bold uppercase tracking-wider">Pace</span>
                           <span>
                             <strong className="text-foreground text-lg">
-                              {Math.floor(1000 / activity.average_speed / 60)}:
-                              {String(
-                                Math.floor((1000 / activity.average_speed) % 60),
-                              ).padStart(2, "0")}
+                              {formatPace(activity.average_speed)}
                             </strong> /km
                           </span>
                         </div>

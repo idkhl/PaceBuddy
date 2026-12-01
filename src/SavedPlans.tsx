@@ -38,8 +38,8 @@ export default function SavedPlans() {
       if (!res.ok) throw new Error("Failed to load plans. Make sure you are logged in.");
       const data = await res.json();
       setPlans(data);
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load plans.");
     } finally {
       setLoading(false);
     }

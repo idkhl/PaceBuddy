@@ -22,12 +22,22 @@ import {
   ChevronRight
 } from "lucide-react";
 import { format } from "date-fns";
-import { GoogleGenAI } from "@google/genai";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-// Initialize Gemini API
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+/** POST JSON to our API and return the parsed body, throwing the server's error message on failure. */
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
 
 interface StravaActivity {
   id: number;
@@ -133,6 +143,8 @@ export default function App() {
 
     // Listen for OAuth success message from popup
     const handleMessage = (event: MessageEvent) => {
+      // Only trust messages coming from our own origin (the OAuth callback popup)
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
         checkAuth();
       }
@@ -239,6 +251,8 @@ export default function App() {
     }
   };
 
+  const manualFitness = { frequency: manualFrequency, distance: manualDistance, time: manualTime };
+
   const generatePlan = async () => {
     if (!raceDate || !timeGoal.trim()) {
       alert("Please fill in all goal fields first.");
@@ -247,92 +261,22 @@ export default function App() {
 
     setGeneratingPlan(true);
     try {
-      // Format activities for the prompt
-      const activitiesSummary = activities
-        .map((a) => {
-          let summary = `- ${format(new Date(a.start_date), "MMM d, yyyy")}: ${a.name} - ${(a.distance / 1000).toFixed(2)}km in ${Math.round(a.moving_time / 60)} mins`;
-          if (a.average_heartrate) summary += ` (Avg HR: ${a.average_heartrate} bpm)`;
-          if (a.average_grade_adjusted_pace) summary += ` (GAP: ${Math.floor(1000 / a.average_grade_adjusted_pace / 60)}:${String(Math.floor((1000 / a.average_grade_adjusted_pace) % 60)).padStart(2, '0')}/km)`;
-          if (a.best_efforts && a.best_efforts.length > 0) {
-            const bests = a.best_efforts.map(be => `${be.name}: ${Math.round(be.moving_time / 60)}m ${be.moving_time % 60}s`).join(', ');
-            summary += `\n  Best Efforts: ${bests}`;
-          }
-          return summary;
-        })
-        .join("\n");
-
-      let zonesSummary = "";
-      if (zones) {
-        zonesSummary = JSON.stringify(zones, null, 2);
-      }
-
-      let fitnessContext = "";
-      if (activities.length > 0) {
-        fitnessContext = `Here is a summary of their recent running activities from Strava:
-${activitiesSummary}
-
-${zonesSummary ? `Here are their training zones from Strava (in JSON format, pace zones may be in seconds per meter or meters per second):\n${zonesSummary}` : ""}`;
-      } else {
-        fitnessContext = `The user has no recent running data on Strava. Here is their self-reported current fitness:
-- Current running frequency: ${manualFrequency}
-- Longest recent distance: ${manualDistance ? manualDistance + ' km' : 'Not specified'}
-- Time for that distance: ${manualTime || 'Not specified'}
-
-Please use this self-reported data to estimate their current fitness and baseline pace.`;
-      }
-
-      const prompt = `
-You are an expert running coach for beginners. Your name is PaceBuddy.
-Today's date is: ${format(new Date(), "MMM d, yyyy")}.
-
-The user wants a personalized running plan based on the following specific goal parameters:
-
-- Race Date: ${raceDate}
-- Race Length: ${raceLength}
-- Time Goal: ${timeGoal}
-- Sessions per week: ${sessionsPerWeek}
-
-${fitnessContext}
-
-Based on their recent activity level (or self-reported fitness), their goal, and their training zones (if available), create a realistic, safe, and motivating training plan.
-
-CRITICAL REQUIREMENTS FOR THE PLAN:
-Format the plan clearly using Markdown, strictly divided into the following three sections:
-
-# Overview
-A very concise, punchy analysis (max 3 sentences) of their current fitness and the primary strategy to achieve their goal. No fluff, straight to the point.
-
-# Plan
-A week-by-week calendar planning from today until the Race Date (${raceDate}). 
-- EXACTLY ${sessionsPerWeek} running sessions per week. Do not schedule more or fewer runs than this.
-- Use these specific training session types: Easy runs, Long runs, Interval runs, and Tempo runs.
-- You MUST specify the target pace for Interval runs and Tempo runs (use their Strava pace zones or GAP if available, otherwise estimate based on their time goal and current fitness).
-- DO NOT USE MARKDOWN TABLES. Use a clear, nested bulleted list format. Example:
-   ### Week 1 (Date)
-   - **Session 1 (Easy):** 30m @ 8:00/km
-   - **Session 2 (Interval):** 6x400m @ 4:50/km (90s rest)
-   - **Session 3 (Long):** 6km @ 8:15/km
-
-# Tips
-Concise, actionable tips for injury prevention and recovery tailored to their specific goal. 
-- You MUST provide these as a simple bulleted list.
-- Each tip MUST be exactly one concise sentence.
-- Provide between 5 and 8 tips.
-`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
-        contents: prompt,
+      // The prompt is built server-side (Strava data is taken from the session, never from the client)
+      const { plan } = await postJson<{ plan: string }>("/api/plan/generate", {
+        raceDate,
+        raceLength,
+        timeGoal,
+        sessionsPerWeek,
+        manualFitness,
       });
 
-      setPlan(response.text || "Failed to generate plan.");
+      setPlan(plan);
       setIsGoalExpanded(false);
       setIsOverviewExpanded(true);
       setCurrentTipIndex(0);
     } catch (err: any) {
-      console.error("Detailed error generating plan:", err);
-      const errorMessage = err?.message || "Unknown error";
-      alert(`Failed to generate plan: ${errorMessage}. Please try again.`);
+      console.error("Error generating plan:", err);
+      alert(`Failed to generate plan: ${err?.message || "Unknown error"}. Please try again.`);
     } finally {
       setGeneratingPlan(false);
     }
@@ -359,13 +303,21 @@ Concise, actionable tips for injury prevention and recovery tailored to their sp
   };
 
   const applyCalculatorToGoal = () => {
+    if (!estimatedTimeSecs) {
+      alert("Please enter a valid recent time first.");
+      return;
+    }
+
     let lengthStr = "5k";
     if (calcTargetDist === 10) lengthStr = "10k";
     if (calcTargetDist === 21.0975) lengthStr = "Half Marathon (Semi)";
     if (calcTargetDist === 42.195) lengthStr = "Marathon";
-    
+
+    // Always HH:MM:SS so it matches the Time Goal input mask (avoids "25:00" being read as 25 hours)
+    const total = Math.round(estimatedTimeSecs);
+    const pad = (n: number) => String(n).padStart(2, "0");
     setRaceLength(lengthStr);
-    setTimeGoal(formatTime(estimatedTimeSecs));
+    setTimeGoal(`${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`);
     setShowCalculator(false);
   };
 
@@ -377,40 +329,13 @@ Concise, actionable tips for injury prevention and recovery tailored to their sp
 
     setSuggestingTime(true);
     try {
-      const activitiesSummary = activities
-        .map((a) => {
-          let summary = `- ${format(new Date(a.start_date), "MMM d, yyyy")}: ${a.name} - ${(a.distance / 1000).toFixed(2)}km in ${Math.round(a.moving_time / 60)} mins`;
-          if (a.average_heartrate) summary += ` (Avg HR: ${a.average_heartrate} bpm)`;
-          return summary;
-        })
-        .join("\n");
-
-      let fitnessContext = "";
-      if (activities.length > 0) {
-        fitnessContext = `Recent Strava runs:\n${activitiesSummary}`;
-      } else {
-        fitnessContext = `Self-reported fitness:\n- Frequency: ${manualFrequency}\n- Longest dist: ${manualDistance ? manualDistance + ' km' : 'Not specified'}\n- Time: ${manualTime || 'Not specified'}`;
-      }
-
-      const prompt = `You are an expert running coach.
-A runner wants to run a ${raceLength} on ${raceDate}. Today is ${format(new Date(), "MMM d, yyyy")}.
-They will train ${sessionsPerWeek} times per week.
-
-Runner's Profile:
-${fitnessContext}
-
-Calculate a realistic but challenging target finish time for this ${raceLength} race.
-Reply ONLY with the suggested time in MM:SS or HH:MM:SS format (e.g., "45:30" or "01:45:00"). Do not add any extra text, explanation, or markdown formatting.`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.6-flash",
-        contents: prompt,
+      const { time } = await postJson<{ time: string }>("/api/plan/suggest-time", {
+        raceDate,
+        raceLength,
+        sessionsPerWeek,
+        manualFitness,
       });
-
-      const suggestedTime = response.text ? response.text.trim() : "";
-      if (suggestedTime) {
-        setTimeGoal(suggestedTime);
-      }
+      setTimeGoal(time);
     } catch (err: any) {
       console.error("Failed to suggest time", err);
       alert("Failed to suggest a time. Please enter one manually or try again.");

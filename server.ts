@@ -1,9 +1,22 @@
-import express from "express";
-import { createServer as createViteServer } from "vite";
+import "dotenv/config";
+import express, { type Request, type Response, type NextFunction } from "express";
 import cookieParser from "cookie-parser";
 import axios from "axios";
 import Database from "better-sqlite3";
+import crypto from "crypto";
 import path from "path";
+import { GoogleGenAI } from "@google/genai";
+import {
+  buildPlanPrompt,
+  buildSuggestTimePrompt,
+  parseGoalInput,
+  parsePlanInput,
+  TIME_RE,
+  type RunSummary,
+} from "./server/plan.ts";
+
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 
 // Initialize SQLite database
 const dbPath = path.join(process.cwd(), "pacebuddy.db");
@@ -20,22 +33,119 @@ db.exec(`
   )
 `);
 
-// if (process.env.NODE_ENV !== "production") {
-//   dotenv.config();
-// }
+// Gemini client lives on the server only: the API key must never reach the browser.
+const ai = process.env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }) : null;
+
+interface Session {
+  access_token: string;
+  refresh_token: string;
+  expires_at: number;
+  athlete_id: string;
+  // Last activities fetched from Strava, reused to build the Gemini prompts.
+  runs?: RunSummary[];
+  zones?: unknown;
+}
+
+// Cookies: SameSite=None is required when the app runs inside an iframe (AI Studio).
+const COOKIE_OPTIONS = { secure: true, sameSite: "none", httpOnly: true } as const;
+const SESSION_COOKIE = "session_id";
+const STATE_COOKIE = "oauth_state";
+
+/** Log only safe parts of an error. Axios errors embed the request config (tokens, client_secret). */
+function describeError(err: unknown) {
+  if (axios.isAxiosError(err)) {
+    return { message: err.message, status: err.response?.status, data: err.response?.data };
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** Small HTML page used as the OAuth popup result. Never interpolate user input in here. */
+function oauthResultPage(type: "OAUTH_AUTH_SUCCESS" | "OAUTH_AUTH_ERROR", message: string) {
+  return `<!doctype html>
+<html><body>
+  <script>
+    if (window.opener) {
+      window.opener.postMessage({ type: ${JSON.stringify(type)} }, window.location.origin);
+      window.close();
+    } else {
+      window.location.href = '/';
+    }
+  </script>
+  <p>${message}</p>
+</body></html>`;
+}
+
+/** Very small fixed-window rate limiter (per session or IP), used to protect the Gemini endpoints. */
+function rateLimit({ windowMs, max }: { windowMs: number; max: number }) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of hits) if (entry.resetAt <= now) hits.delete(key);
+  }, windowMs).unref();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = req.cookies?.[SESSION_COOKIE] || req.ip || "unknown";
+    const now = Date.now();
+    let entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+    }
+    entry.count++;
+    if (entry.count > max) {
+      res.setHeader("Retry-After", Math.ceil((entry.resetAt - now) / 1000));
+      return res.status(429).json({ error: "Too many requests, please try again later." });
+    }
+    next();
+  };
+}
 
 async function startServer() {
   const app = express();
   const PORT = parseInt(process.env.PORT || "3000", 10);
 
-  app.use(express.json());
+  // Behind the hosting proxy (Cloud Run...), use X-Forwarded-For to get the real client IP.
+  if (IS_PRODUCTION) app.set("trust proxy", 1);
+
+  app.use(express.json({ limit: "100kb" }));
   app.use(cookieParser());
 
   // In-memory store for tokens
-  const tokenStore = new Map<
-    string,
-    { access_token: string; refresh_token: string; expires_at: number; athlete_id: string }
-  >();
+  const tokenStore = new Map<string, Session>();
+
+  const getSession = (req: Request): Session | undefined => {
+    const sessionId = req.cookies?.[SESSION_COOKIE];
+    return sessionId ? tokenStore.get(sessionId) : undefined;
+  };
+
+  /** Returns a valid access token, refreshing it with Strava if it is about to expire. */
+  async function ensureFreshToken(sessionId: string, session: Session): Promise<Session> {
+    if (Date.now() / 1000 <= session.expires_at - 60) return session;
+
+    const refreshResponse = await axios.post("https://www.strava.com/oauth/token", {
+      client_id: process.env.STRAVA_CLIENT_ID,
+      client_secret: process.env.STRAVA_CLIENT_SECRET,
+      grant_type: "refresh_token",
+      refresh_token: session.refresh_token,
+    });
+
+    const updated: Session = {
+      ...session,
+      access_token: refreshResponse.data.access_token,
+      refresh_token: refreshResponse.data.refresh_token,
+      expires_at: refreshResponse.data.expires_at,
+    };
+    tokenStore.set(sessionId, updated);
+    return updated;
+  }
+
+  async function generateText(prompt: string): Promise<string> {
+    if (!ai) throw new Error("GEMINI_API_KEY not configured");
+    const response = await ai.models.generateContent({ model: GEMINI_MODEL, contents: prompt });
+    return response.text?.trim() ?? "";
+  }
+
+  const aiRateLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 });
 
   // API routes
   app.get("/api/health", (req, res) => {
@@ -44,9 +154,7 @@ async function startServer() {
 
   // Get user plans
   app.get("/api/plans", (req, res) => {
-    const sessionId = req.cookies.session_id;
-    const session = sessionId ? tokenStore.get(sessionId) : null;
-    
+    const session = getSession(req);
     if (!session || !session.athlete_id) {
       return res.status(401).json({ error: "Unauthorized" });
     }
@@ -56,22 +164,24 @@ async function startServer() {
       const plans = stmt.all(session.athlete_id);
       res.json(plans);
     } catch (err) {
+      console.error("Failed to fetch plans:", describeError(err));
       res.status(500).json({ error: "Failed to fetch plans" });
     }
   });
 
   // Save a plan
   app.post("/api/plans", (req, res) => {
-    const sessionId = req.cookies.session_id;
-    const session = sessionId ? tokenStore.get(sessionId) : null;
-    
+    const session = getSession(req);
     if (!session || !session.athlete_id) {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    const { title, plan_text } = req.body;
-    if (!title || !plan_text) {
+    const { title, plan_text } = req.body ?? {};
+    if (typeof title !== "string" || typeof plan_text !== "string" || !title.trim() || !plan_text.trim()) {
       return res.status(400).json({ error: "Missing title or plan_text" });
+    }
+    if (title.length > 200 || plan_text.length > 50_000) {
+      return res.status(400).json({ error: "Plan is too large" });
     }
 
     try {
@@ -79,7 +189,44 @@ async function startServer() {
       const info = stmt.run(session.athlete_id, title, plan_text);
       res.json({ id: info.lastInsertRowid, success: true });
     } catch (err) {
+      console.error("Failed to save plan:", describeError(err));
       res.status(500).json({ error: "Failed to save plan" });
+    }
+  });
+
+  // Generate a training plan with Gemini (works for guests and Strava users)
+  app.post("/api/plan/generate", aiRateLimit, async (req, res) => {
+    const { value: input, error } = parsePlanInput(req.body);
+    if (!input) return res.status(400).json({ error });
+
+    const session = getSession(req);
+    try {
+      const plan = await generateText(buildPlanPrompt(input, session?.runs ?? [], session?.zones));
+      if (!plan) return res.status(502).json({ error: "The AI returned an empty plan" });
+      res.json({ plan });
+    } catch (err) {
+      console.error("Error generating plan:", describeError(err));
+      res.status(502).json({ error: "Failed to generate plan" });
+    }
+  });
+
+  // Suggest a realistic time goal with Gemini
+  app.post("/api/plan/suggest-time", aiRateLimit, async (req, res) => {
+    const { value: input, error } = parseGoalInput(req.body);
+    if (!input) return res.status(400).json({ error });
+
+    const session = getSession(req);
+    try {
+      const raw = await generateText(buildSuggestTimePrompt(input, session?.runs ?? []));
+      const time = raw.replace(/["'`\s]/g, "");
+      if (!TIME_RE.test(time)) {
+        console.error("Unexpected time suggestion format:", raw.slice(0, 100));
+        return res.status(502).json({ error: "The AI returned an invalid time" });
+      }
+      res.json({ time });
+    } catch (err) {
+      console.error("Error suggesting time:", describeError(err));
+      res.status(502).json({ error: "Failed to suggest a time" });
     }
   });
 
@@ -94,11 +241,16 @@ async function startServer() {
     const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
     const redirectUri = `${appUrl}/auth/callback`;
 
+    // Anti-CSRF: random state bound to this browser, checked in the callback.
+    const state = crypto.randomBytes(16).toString("base64url");
+    res.cookie(STATE_COOKIE, state, { ...COOKIE_OPTIONS, maxAge: 10 * 60 * 1000 });
+
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: "code",
       scope: "read,activity:read_all,profile:read_all",
+      state,
     });
 
     const authUrl = `https://www.strava.com/oauth/authorize?${params.toString()}`;
@@ -107,20 +259,17 @@ async function startServer() {
 
   // 2. Handle Strava Callback
   app.get(["/auth/callback", "/auth/callback/"], async (req, res) => {
-    const { code, error } = req.query;
+    const { code, error, state } = req.query;
+    const expectedState = req.cookies?.[STATE_COOKIE];
+    res.clearCookie(STATE_COOKIE, COOKIE_OPTIONS);
 
     if (error) {
-      return res.send(`
-        <html><body>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_ERROR', error: '${error}' }, '*');
-              window.close();
-            }
-          </script>
-          <p>Authentication failed: ${error}</p>
-        </body></html>
-      `);
+      // Do not echo `error` back: it is attacker-controlled (reflected XSS).
+      return res.send(oauthResultPage("OAUTH_AUTH_ERROR", "Authentication failed or was cancelled."));
+    }
+
+    if (!expectedState || typeof state !== "string" || state !== expectedState) {
+      return res.status(400).send(oauthResultPage("OAUTH_AUTH_ERROR", "Invalid authentication state. Please try again."));
     }
 
     if (!code || typeof code !== "string") {
@@ -135,138 +284,82 @@ async function startServer() {
         throw new Error("Strava credentials not configured");
       }
 
-      const tokenResponse = await axios.post(
-        "https://www.strava.com/oauth/token",
-        {
-          client_id: clientId,
-          client_secret: clientSecret,
-          code,
-          grant_type: "authorization_code",
-        },
-      );
+      const tokenResponse = await axios.post("https://www.strava.com/oauth/token", {
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        grant_type: "authorization_code",
+      });
 
       const { access_token, refresh_token, expires_at, athlete } = tokenResponse.data;
+      if (!athlete?.id) {
+        throw new Error("Strava response did not include an athlete id");
+      }
 
-      // Generate a simple session ID
-      const sessionId = Math.random().toString(36).substring(2, 15);
+      // Cryptographically secure, unguessable session ID
+      const sessionId = crypto.randomBytes(32).toString("base64url");
+      tokenStore.set(sessionId, { access_token, refresh_token, expires_at, athlete_id: String(athlete.id) });
 
-      // Store tokens
-      tokenStore.set(sessionId, { access_token, refresh_token, expires_at, athlete_id: athlete?.id?.toString() });
-
-      // Set cookie
-      res.cookie("session_id", sessionId, {
-        secure: true,
-        sameSite: "none",
-        httpOnly: true,
+      res.cookie(SESSION_COOKIE, sessionId, {
+        ...COOKIE_OPTIONS,
         maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
       });
 
-      res.send(`
-        <html><body>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS' }, '*');
-              window.close();
-            } else {
-              window.location.href = '/';
-            }
-          </script>
-          <p>Authentication successful. This window should close automatically.</p>
-        </body></html>
-      `);
-    } catch (err: any) {
-      console.error(
-        "Error exchanging token:",
-        err.response?.data || err.message,
-      );
+      res.send(oauthResultPage("OAUTH_AUTH_SUCCESS", "Authentication successful. This window should close automatically."));
+    } catch (err) {
+      console.error("Error exchanging token:", describeError(err));
       res.status(500).send("Failed to exchange authorization code");
     }
   });
 
   // 3. Check Auth Status
   app.get("/api/auth/status", (req, res) => {
-    const sessionId = req.cookies.session_id;
-    if (sessionId && tokenStore.has(sessionId)) {
-      res.json({ authenticated: true });
-    } else {
-      res.json({ authenticated: false });
-    }
+    const session = getSession(req);
+    res.json({ authenticated: Boolean(session?.athlete_id) });
   });
 
   // 4. Logout
   app.post("/api/auth/logout", (req, res) => {
-    const sessionId = req.cookies.session_id;
+    const sessionId = req.cookies?.[SESSION_COOKIE];
     if (sessionId) {
       tokenStore.delete(sessionId);
     }
-    res.clearCookie("session_id", {
-      secure: true,
-      sameSite: "none",
-      httpOnly: true,
-    });
+    res.clearCookie(SESSION_COOKIE, COOKIE_OPTIONS);
     res.json({ success: true });
   });
 
   // 5. Fetch Strava Activities
   app.get("/api/strava/activities", async (req, res) => {
-    const sessionId = req.cookies.session_id;
-    if (!sessionId || !tokenStore.has(sessionId)) {
+    const sessionId = req.cookies?.[SESSION_COOKIE];
+    const existing = sessionId ? tokenStore.get(sessionId) : undefined;
+    if (!sessionId || !existing) {
       return res.status(401).json({ error: "Unauthorized" });
     }
 
-    let tokens = tokenStore.get(sessionId)!;
-
-    // Check if token is expired (add a small buffer)
-    if (Date.now() / 1000 > tokens.expires_at - 60) {
-      try {
-        const refreshResponse = await axios.post(
-          "https://www.strava.com/oauth/token",
-          {
-            client_id: process.env.STRAVA_CLIENT_ID,
-            client_secret: process.env.STRAVA_CLIENT_SECRET,
-            grant_type: "refresh_token",
-            refresh_token: tokens.refresh_token,
-          },
-        );
-
-        tokens = {
-          access_token: refreshResponse.data.access_token,
-          refresh_token: refreshResponse.data.refresh_token,
-          expires_at: refreshResponse.data.expires_at,
-          athlete_id: tokens.athlete_id,
-        };
-        tokenStore.set(sessionId, tokens);
-      } catch (err) {
-        console.error("Error refreshing token:", err);
-        return res.status(401).json({ error: "Failed to refresh token" });
-      }
+    let session: Session;
+    try {
+      session = await ensureFreshToken(sessionId, existing);
+    } catch (err) {
+      console.error("Error refreshing token:", describeError(err));
+      return res.status(401).json({ error: "Failed to refresh token" });
     }
+
+    const headers = { Authorization: `Bearer ${session.access_token}` };
 
     try {
       // Fetch athlete zones
       let zones = null;
       try {
-        const zonesResponse = await axios.get(
-          "https://www.strava.com/api/v3/athlete/zones",
-          {
-            headers: {
-              Authorization: `Bearer ${tokens.access_token}`,
-            },
-          }
-        );
+        const zonesResponse = await axios.get("https://www.strava.com/api/v3/athlete/zones", { headers });
         zones = zonesResponse.data;
       } catch (e) {
-        console.error("Failed to fetch zones", e);
+        console.error("Failed to fetch zones:", describeError(e));
       }
 
       // Fetch last 30 activities
       const activitiesResponse = await axios.get(
         "https://www.strava.com/api/v3/athlete/activities?per_page=30",
-        {
-          headers: {
-            Authorization: `Bearer ${tokens.access_token}`,
-          },
-        },
+        { headers },
       );
 
       // Filter for running activities
@@ -276,27 +369,17 @@ async function startServer() {
       const detailedRuns = await Promise.all(
         runs.slice(0, 5).map(async (run: any) => {
           try {
-            const detailResponse = await axios.get(
-              `https://www.strava.com/api/v3/activities/${run.id}`,
-              {
-                headers: {
-                  Authorization: `Bearer ${tokens.access_token}`,
-                },
-              }
-            );
+            const detailResponse = await axios.get(`https://www.strava.com/api/v3/activities/${run.id}`, { headers });
             return detailResponse.data;
           } catch (e) {
-            console.error(`Failed to fetch details for activity ${run.id}`, e);
+            console.error(`Failed to fetch details for activity ${run.id}:`, describeError(e));
             return run; // fallback to summary
           }
-        })
+        }),
       );
 
       // Combine detailed runs with the rest of the summary runs
-      const allRuns = [
-        ...detailedRuns,
-        ...runs.slice(5)
-      ].map((run: any) => ({
+      const allRuns: RunSummary[] = [...detailedRuns, ...runs.slice(5)].map((run: any) => ({
         id: run.id,
         name: run.name,
         distance: run.distance, // in meters
@@ -307,25 +390,29 @@ async function startServer() {
         average_heartrate: run.average_heartrate,
         max_heartrate: run.max_heartrate,
         average_grade_adjusted_pace: run.average_grade_adjusted_pace, // meters per second
-        best_efforts: run.best_efforts ? run.best_efforts.map((be: any) => ({
-          name: be.name,
-          moving_time: be.moving_time,
-          distance: be.distance
-        })) : undefined,
+        best_efforts: run.best_efforts
+          ? run.best_efforts.map((be: any) => ({
+              name: be.name,
+              moving_time: be.moving_time,
+              distance: be.distance,
+            }))
+          : undefined,
       }));
 
+      // Keep them server-side so the Gemini prompts use trusted data
+      tokenStore.set(sessionId, { ...session, runs: allRuns, zones });
+
       res.json({ activities: allRuns, zones });
-    } catch (err: any) {
-      console.error(
-        "Error fetching activities:",
-        err.response?.data || err.message,
-      );
+    } catch (err) {
+      console.error("Error fetching activities:", describeError(err));
       res.status(500).json({ error: "Failed to fetch activities" });
     }
   });
 
-  // Serve static files / SPA fallback in production or dev
-  if (process.env.NODE_ENV !== "production") {
+  // Serve static files / SPA fallback in production, Vite middleware in dev
+  if (!IS_PRODUCTION) {
+    // Dynamic import: Vite is only needed in development
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -340,7 +427,7 @@ async function startServer() {
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server running on http://localhost:${PORT}`);
+    console.log(`Server running on http://localhost:${PORT} (${IS_PRODUCTION ? "production" : "development"})`);
   });
 }
 

@@ -30,7 +30,7 @@ npm install
 ```
 
 ### 3. Environment Variables
-Create a `.env` file in the root directory (you can copy `.env.example`) and fill in your credentials:
+Create a `.env` file in the root directory (you can copy `.env.example`) and fill in your credentials. It is loaded automatically by the server (`dotenv`):
 
 ```env
 GEMINI_API_KEY="your_gemini_api_key_here"
@@ -38,12 +38,20 @@ STRAVA_CLIENT_ID="your_strava_client_id"
 STRAVA_CLIENT_SECRET="your_strava_client_secret"
 ```
 
+> 🔒 The Gemini API key is only used by the Express server (`/api/plan/*` routes) and is never sent to the browser.
+
 ### 4. Run the App
 Start the local development server:
 ```bash
 npm run dev
 ```
 Open your browser and navigate to `http://localhost:3000`.
+
+### 5. Production
+```bash
+npm run build   # builds the frontend into dist/
+npm start       # serves dist/ + API with NODE_ENV=production (Node >= 22.18)
+```
 
 ## Customizing the Theme
 

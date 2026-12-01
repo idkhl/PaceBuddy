@@ -19,7 +19,7 @@ const STYLE_BY_KIND: Record<ToastKind, { container: string; icon: typeof Info }>
     icon: AlertCircle,
   },
   info: {
-    container: "bg-white text-foreground border-foreground",
+    container: "bg-surface text-foreground border-foreground",
     icon: Info,
   },
 };

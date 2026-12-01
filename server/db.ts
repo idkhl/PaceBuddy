@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import type { RunSummary, StoredPlan } from "../shared/types.ts";
+import { createSecretCipher } from "./crypto.ts";
 
 export type { StoredPlan };
 
@@ -35,7 +36,8 @@ function safeJsonParse<T>(raw: string | null): T | undefined {
   }
 }
 
-export function createDatabase(dbPath: string) {
+export function createDatabase(dbPath: string, options?: { secret?: string }) {
+  const cipher = createSecretCipher(options?.secret);
   const db = new Database(dbPath);
   if (dbPath !== ":memory:") {
     db.pragma("journal_mode = WAL");
@@ -121,10 +123,16 @@ export function createDatabase(dbPath: string) {
         deleteSession.run(sessionId);
         return undefined;
       }
+      const accessToken = cipher.decrypt(row.access_token);
+      const refreshToken = cipher.decrypt(row.refresh_token);
+      if (!accessToken || !refreshToken) {
+        deleteSession.run(sessionId);
+        return undefined;
+      }
       return {
         athlete_id: row.athlete_id,
-        access_token: row.access_token,
-        refresh_token: row.refresh_token,
+        access_token: accessToken,
+        refresh_token: refreshToken,
         expires_at: row.expires_at,
         runs: safeJsonParse<RunSummary[]>(row.runs_json),
         zones: safeJsonParse<unknown>(row.zones_json),
@@ -136,8 +144,8 @@ export function createDatabase(dbPath: string) {
       upsertSession.run({
         id: sessionId,
         athlete_id: session.athlete_id,
-        access_token: session.access_token,
-        refresh_token: session.refresh_token,
+        access_token: cipher.encrypt(session.access_token),
+        refresh_token: cipher.encrypt(session.refresh_token),
         expires_at: session.expires_at,
         runs_json: session.runs ? JSON.stringify(session.runs) : null,
         zones_json: session.zones !== undefined ? JSON.stringify(session.zones) : null,
@@ -151,7 +159,12 @@ export function createDatabase(dbPath: string) {
       sessionId: string,
       tokens: { access_token: string; refresh_token: string; expires_at: number },
     ): void {
-      updateSessionTokens.run({ id: sessionId, ...tokens });
+      updateSessionTokens.run({
+        id: sessionId,
+        access_token: cipher.encrypt(tokens.access_token),
+        refresh_token: cipher.encrypt(tokens.refresh_token),
+        expires_at: tokens.expires_at,
+      });
     },
 
     updateStravaData(

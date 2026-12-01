@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -11,10 +11,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import type { StoredPlan } from "../shared/types.ts";
 import { api, getErrorMessage } from "./api/client.ts";
+import { Footer } from "./components/Footer.tsx";
 import { Header } from "./components/Header.tsx";
 import { StructuredPlanView } from "./components/StructuredPlanView.tsx";
 import { BrutalButton } from "./components/ui/BrutalButton.tsx";
@@ -22,6 +21,8 @@ import { useAppState } from "./context/AppStateContext.ts";
 import { useTheme } from "./hooks/useTheme.ts";
 import { useToast } from "./hooks/useToast.ts";
 import { parseStoredPlan } from "./lib/planParser.ts";
+
+const LegacyMarkdownPlan = lazy(() => import("./components/LegacyMarkdownPlan.tsx"));
 
 /** SQLite stores CURRENT_TIMESTAMP in UTC without a timezone suffix ("YYYY-MM-DD HH:MM:SS"). */
 function formatPlanDate(createdAt: string): string {
@@ -130,7 +131,7 @@ export default function SavedPlans() {
         actions={
           <Link
             to="/"
-            className="text-foreground/70 hover:text-foreground hover:-translate-y-0.5 bg-white border-2 border-transparent hover:border-foreground hover:shadow-brutal px-4 py-2 rounded-xl flex items-center gap-2 text-sm font-bold transition-all active:translate-y-0 active:shadow-none"
+            className="text-foreground/70 hover:text-foreground hover:-translate-y-0.5 bg-surface border-2 border-transparent hover:border-foreground hover:shadow-brutal px-4 py-2 rounded-xl flex items-center gap-2 text-sm font-bold transition-all active:translate-y-0 active:shadow-none"
           >
             <ArrowLeft className="w-4 h-4 stroke-[3]" />
             Back to Dashboard
@@ -148,7 +149,7 @@ export default function SavedPlans() {
             <Loader2 className="w-10 h-10 animate-spin text-primary" />
           </div>
         ) : !isAuthenticated ? (
-          <div className="bg-white border-4 border-foreground shadow-brutal p-10 rounded-2xl text-center text-foreground font-medium">
+          <div className="bg-surface border-4 border-foreground shadow-brutal p-10 rounded-2xl text-center text-foreground font-medium">
             <p className="text-xl font-bold mb-2">Connect your Strava account to save plans.</p>
             <p className="opacity-70 mb-6">
               Saved plans are tied to your Strava account so you can access them anytime.
@@ -161,11 +162,11 @@ export default function SavedPlans() {
             </Link>
           </div>
         ) : error ? (
-          <div className="bg-white border-4 border-foreground shadow-brutal p-8 rounded-2xl text-center text-foreground font-bold">
+          <div className="bg-surface border-4 border-foreground shadow-brutal p-8 rounded-2xl text-center text-foreground font-bold">
             {error}
           </div>
         ) : plans.length === 0 ? (
-          <div className="bg-white border-4 border-foreground shadow-brutal p-12 rounded-2xl text-center text-foreground font-medium">
+          <div className="bg-surface border-4 border-foreground shadow-brutal p-12 rounded-2xl text-center text-foreground font-medium">
             <div className="w-20 h-20 bg-secondary/30 rounded-full flex items-center justify-center mx-auto mb-4 border-2 border-foreground">
               <Calendar className="w-10 h-10 text-foreground" />
             </div>
@@ -195,7 +196,7 @@ export default function SavedPlans() {
                     className={`rounded-2xl border-4 transition-all ${
                       isSelected
                         ? "bg-primary text-white border-foreground shadow-brutal translate-y-[-2px]"
-                        : "bg-white text-foreground border-foreground shadow-brutal-sm hover:translate-y-[-2px] hover:shadow-brutal"
+                        : "bg-surface text-foreground border-foreground shadow-brutal-sm hover:translate-y-[-2px] hover:shadow-brutal"
                     }`}
                   >
                     {isEditing ? (
@@ -210,7 +211,7 @@ export default function SavedPlans() {
                           }}
                           maxLength={200}
                           aria-label="Plan title"
-                          className="w-full p-2 rounded-lg border-2 border-foreground bg-white text-foreground text-sm font-bold"
+                          className="w-full p-2 rounded-lg border-2 border-foreground bg-surface text-foreground text-sm font-bold"
                           autoFocus
                         />
                         <div className="flex gap-2 justify-end">
@@ -316,7 +317,7 @@ export default function SavedPlans() {
 
             <div className="lg:col-span-8">
               {selectedPlan && resolvedSelected ? (
-                <div className="bg-white rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-10 space-y-6">
+                <div className="bg-surface rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-10 space-y-6">
                   <h2 className="font-display font-black text-2xl pb-4 border-b-4 border-foreground/10">
                     {selectedPlan.title}
                   </h2>
@@ -352,11 +353,15 @@ export default function SavedPlans() {
                       )}
                     </div>
                   ) : (
-                    <div className="prose prose-stone prose-p:text-foreground/80 prose-li:text-foreground/80 prose-headings:font-display prose-headings:font-black prose-headings:tracking-tight prose-a:text-primary max-w-none">
-                      <div className="markdown-body">
-                        <Markdown remarkPlugins={[remarkGfm]}>{resolvedSelected.raw}</Markdown>
-                      </div>
-                    </div>
+                    <Suspense
+                      fallback={
+                        <div className="flex justify-center py-8">
+                          <Loader2 className="w-6 h-6 animate-spin text-primary" />
+                        </div>
+                      }
+                    >
+                      <LegacyMarkdownPlan content={resolvedSelected.raw} />
+                    </Suspense>
                   )}
                 </div>
               ) : (
@@ -368,6 +373,7 @@ export default function SavedPlans() {
           </div>
         )}
       </main>
+      <Footer />
     </div>
   );
 }

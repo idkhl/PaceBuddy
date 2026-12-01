@@ -94,6 +94,26 @@ describe("SQLite database (sessions & plans)", () => {
     }
   });
 
+  it("encrypts OAuth tokens at rest in SQLite when a secret is provided", () => {
+    const store = createDatabase(":memory:", { secret: "test-encryption-secret" });
+    try {
+      const now = Date.now();
+      store.sessions.set("enc-sid", sampleSession, 60_000, now);
+
+      const rawRow = store.db
+        .prepare("SELECT access_token, refresh_token FROM sessions WHERE id = ?")
+        .get("enc-sid") as { access_token: string; refresh_token: string };
+
+      expect(rawRow.access_token).toMatch(/^enc:v1:/);
+      expect(rawRow.access_token).not.toContain(sampleSession.access_token);
+      expect(rawRow.refresh_token).toMatch(/^enc:v1:/);
+
+      expect(store.sessions.get("enc-sid", now + 1000)).toEqual(sampleSession);
+    } finally {
+      store.close();
+    }
+  });
+
   it("scopes saved plans, rename, and delete to each athlete", () => {
     const store = createDatabase(":memory:");
     try {

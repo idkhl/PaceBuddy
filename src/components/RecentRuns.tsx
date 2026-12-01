@@ -38,7 +38,7 @@ export function RecentRuns({
       <div className="p-6 lg:p-8">
         <div className="flex items-center justify-between mb-6 border-b-2 border-white/20 pb-4">
           <div className="flex items-center gap-3 font-display font-black">
-            <div className="bg-white text-foreground p-2 border-2 border-foreground rounded-lg transform -rotate-3">
+            <div className="bg-surface text-foreground p-2 border-2 border-foreground rounded-lg transform -rotate-3">
               <TrendingUp className="w-6 h-6 stroke-[3]" />
             </div>
             <h2 className="text-2xl uppercase tracking-widest">Recent Runs</h2>
@@ -51,12 +51,12 @@ export function RecentRuns({
                 disabled={refreshing}
                 aria-label="Refresh Strava runs"
                 title="Refresh runs from Strava"
-                className="bg-white text-foreground border-2 border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs p-1.5 rounded-lg transition-all cursor-pointer disabled:opacity-60"
+                className="bg-surface text-foreground border-2 border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs p-1.5 rounded-lg transition-all cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`w-4 h-4 stroke-[3] ${refreshing ? "animate-spin" : ""}`} />
               </button>
             )}
-            <span className="text-sm font-black bg-white text-foreground border-2 border-foreground shadow-brutal-sm px-3 py-1 rounded-full">
+            <span className="text-sm font-black bg-surface text-foreground border-2 border-foreground shadow-brutal-sm px-3 py-1 rounded-full">
               {activities.length}
             </span>
           </div>
@@ -81,7 +81,7 @@ export function RecentRuns({
                   onChange={(e) =>
                     onManualFitnessChange({ ...manualFitness, frequency: e.target.value })
                   }
-                  className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white font-medium focus:bg-white focus:text-foreground transition-colors"
+                  className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white font-medium focus:bg-surface focus:text-foreground transition-colors"
                 >
                   {MANUAL_FREQUENCIES.map((freq) => (
                     <option key={freq} className="text-foreground">
@@ -106,7 +106,7 @@ export function RecentRuns({
                       onManualFitnessChange({ ...manualFitness, distance: e.target.value })
                     }
                     placeholder="e.g., 5"
-                    className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white placeholder-white/50 font-black focus:bg-white focus:text-foreground transition-colors"
+                    className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white placeholder-white/50 font-black focus:bg-surface focus:text-foreground transition-colors"
                   />
                 </div>
                 <div>
@@ -124,7 +124,7 @@ export function RecentRuns({
                       onManualFitnessChange({ ...manualFitness, time: e.target.value })
                     }
                     placeholder="30:00"
-                    className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white placeholder-white/50 font-black focus:bg-white focus:text-foreground transition-colors"
+                    className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white placeholder-white/50 font-black focus:bg-surface focus:text-foreground transition-colors"
                   />
                 </div>
               </div>
@@ -136,7 +136,7 @@ export function RecentRuns({
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.05 }}
                 key={activity.id}
-                className="p-4 rounded-2xl bg-white border-2 border-foreground shadow-brutal text-foreground hover:-translate-y-1 hover:shadow-brutal-lg transition-all"
+                className="p-4 rounded-2xl bg-surface border-2 border-foreground shadow-brutal text-foreground hover:-translate-y-1 hover:shadow-brutal-lg transition-all"
               >
                 <div className="flex justify-between items-start mb-2">
                   <div className="font-black font-display text-lg tracking-tight truncate pr-4">

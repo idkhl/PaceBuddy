@@ -13,7 +13,7 @@ export function LoginScreen({ onConnectStrava, onContinueAsGuest }: LoginScreenP
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="max-w-md w-full bg-white rounded-[2rem] border-4 border-foreground shadow-brutal-xl p-8 text-center"
+        className="max-w-md w-full bg-surface rounded-[2rem] border-4 border-foreground shadow-brutal-xl p-8 text-center"
       >
         <div className="w-20 h-20 bg-primary text-white border-4 border-foreground shadow-brutal rounded-2xl flex items-center justify-center mx-auto mb-6 transform -rotate-3">
           <Activity className="w-10 h-10" />
@@ -35,6 +35,18 @@ export function LoginScreen({ onConnectStrava, onContinueAsGuest }: LoginScreenP
         <BrutalButton variant="secondary" size="lg" fullWidth onClick={onContinueAsGuest}>
           Continue as Guest
         </BrutalButton>
+
+        <p className="mt-6 text-xs font-bold text-foreground/55">
+          Powered by{" "}
+          <a
+            href="https://www.strava.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-display font-black tracking-wider text-[#FC4C02] hover:underline"
+          >
+            STRAVA
+          </a>
+        </p>
       </motion.div>
     </div>
   );

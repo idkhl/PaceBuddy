@@ -23,7 +23,7 @@ interface GoalFormProps {
 }
 
 const INPUT_CLASS =
-  "w-full p-3.5 rounded-xl border-2 border-foreground focus:outline-none focus:ring-0 focus:shadow-primary focus:-translate-y-1 bg-white transition-all text-sm font-bold text-foreground";
+  "w-full p-3.5 rounded-xl border-2 border-foreground focus:outline-none focus:ring-0 focus:shadow-primary focus:-translate-y-1 bg-surface transition-all text-sm font-bold text-foreground";
 
 export function GoalForm({
   expanded,
@@ -45,7 +45,7 @@ export function GoalForm({
     <motion.section
       initial={{ opacity: 0, x: -20 }}
       animate={{ opacity: 1, x: 0 }}
-      className="bg-white rounded-3xl border-4 border-foreground shadow-brutal-xl overflow-hidden"
+      className="bg-surface rounded-3xl border-4 border-foreground shadow-brutal-xl overflow-hidden"
     >
       <button
         type="button"

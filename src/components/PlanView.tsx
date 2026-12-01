@@ -31,7 +31,7 @@ export function PlanView({
     >
       {generating ? (
         <div className="h-full flex flex-col items-center justify-center text-center space-y-6 py-20">
-          <div className="w-24 h-24 bg-white border-4 border-foreground shadow-brutal rounded-[2rem] flex items-center justify-center">
+          <div className="w-24 h-24 bg-surface border-4 border-foreground shadow-brutal rounded-[2rem] flex items-center justify-center">
             <Loader2 className="w-12 h-12 text-primary animate-spin" />
           </div>
           <div className="max-w-sm space-y-2">

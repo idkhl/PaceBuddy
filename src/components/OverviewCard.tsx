@@ -1,6 +1,5 @@
 import { motion, AnimatePresence } from "motion/react";
 import { ChevronDown, ChevronUp, Info } from "lucide-react";
-import Markdown from "react-markdown";
 
 interface OverviewCardProps {
   overview: string;
@@ -44,9 +43,9 @@ export function OverviewCard({ overview, expanded, onToggleExpanded }: OverviewC
             exit={{ height: 0, opacity: 0 }}
             className="px-6 pb-6 lg:px-8 lg:pb-8 border-t-2 border-foreground/10 pt-4"
           >
-            <div className="prose prose-sm prose-stone prose-p:font-medium prose-p:text-foreground/90 max-w-none">
-              <Markdown>{overview}</Markdown>
-            </div>
+            <p className="text-sm font-medium text-foreground/90 leading-relaxed whitespace-pre-line">
+              {overview}
+            </p>
           </motion.div>
         )}
       </AnimatePresence>

@@ -15,7 +15,7 @@ export function TipsCarousel({ tips, currentIndex, onIndexChange }: TipsCarousel
     <motion.section
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="bg-white rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-8"
+      className="bg-surface rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-8"
     >
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3 text-foreground font-display font-black text-xl tracking-tight">

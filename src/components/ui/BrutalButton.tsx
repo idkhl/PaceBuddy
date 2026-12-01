@@ -15,9 +15,9 @@ const VARIANT_CLASSES: Record<Variant, string> = {
   secondary:
     "bg-secondary hover:bg-secondary/80 text-foreground border-foreground shadow-brutal hover:-translate-y-1 hover:shadow-brutal-lg active:translate-y-1 active:shadow-none",
   surface:
-    "bg-white text-foreground border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs active:translate-y-1 active:shadow-none",
+    "bg-surface text-foreground border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs active:translate-y-1 active:shadow-none",
   ghost:
-    "bg-white text-foreground/70 hover:text-foreground border-transparent hover:border-foreground hover:-translate-y-0.5 hover:shadow-brutal active:translate-y-0 active:shadow-none",
+    "bg-surface text-foreground/70 hover:text-foreground border-transparent hover:border-foreground hover:-translate-y-0.5 hover:shadow-brutal active:translate-y-0 active:shadow-none",
   dashed:
     "bg-foreground/10 hover:bg-foreground/20 border-dashed border-foreground/50 hover:border-foreground text-foreground/80",
 };

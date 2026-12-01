@@ -1,70 +1,76 @@
-#  PaceBuddy
+# PaceBuddy
 
-PaceBuddy is an AI-powered running coach that connects to your Strava account to generate hyper-personalized training plans based on your actual running history, heart rate zones, and fitness level.
+PaceBuddy is an AI-powered running coach that connects to your Strava account to generate personalized training plans based on your recent runs, heart rate zones, and race goals.
 
-##  Features
+## Features
 
-- **Strava Integration**: Authenticates securely with Strava to fetch your recent runs, pacing, and heart rate zones.
-- **AI Training Plans**: Uses Google's Gemini API to generate smart, week-by-week training plans tailored to your specific goals and race dates.
-- **Race Pace Calculator**: Includes a built-in calculator utilizing Riegel's formula to predict your finish time based on recent best efforts.
-- **Neo-Brutalist Theming**: A bold, fully customizable UI. You can change the entire color scheme of the app just by editing 5 hex codes.
+- **Strava Integration**: Secure OAuth 2.0 flow with CSRF `state`, server-side SQLite sessions (AES-256-GCM encrypted at rest), and a 10-minute server cache to respect Strava rate limits.
+- **Structured AI Training Plans**: Uses Google's Gemini API (server-side only) with JSON schema output and live SSE streaming progress to render week-by-week cards with color-coded session types.
+- **Saved Plans Library**: Save, view, rename, and delete training plans tied to your Strava account.
+- **Race Pace Calculator**: Built-in Riegel formula predictor to estimate race finish times and target paces.
+- **Neo-Brutalist Theming & Dark Mode**: Self-hosted fonts (`Inter` & `Space Grotesk`) and semantic CSS tokens in `src/index.css`.
 
-##  Tech Stack
+## Tech Stack
 
-- **Frontend**: React 19, Vite, Tailwind CSS v4, Framer Motion, Lucide Icons
-- **Backend**: Express (Node.js) for handling Strava OAuth and API routes
+- **Frontend**: React 19, Vite, Tailwind CSS v4, Motion (`motion/react`), Lucide Icons
+- **Backend**: Express (Node.js ≥ 22.18), `better-sqlite3`, `helmet`, `dotenv`
 - **AI**: `@google/genai` (Gemini Flash)
+- **Quality**: TypeScript (`strict`), ESLint, Vitest, GitHub Actions CI
 
-##  Getting Started (Local Development)
+## Getting Started (Local Development)
 
 ### 1. Prerequisites
-- [Node.js](https://nodejs.org/) installed on your machine.
-- A **Google Gemini API Key** (Get one [here](https://aistudio.google.com/)).
-- A **Strava API Application** (Create one [here](https://www.strava.com/settings/api)).
-  - *Important*: Set the **Authorization Callback Domain** to `localhost`.
+- [Node.js](https://nodejs.org/) **22.18+**
+- A **Google Gemini API Key** ([Google AI Studio](https://aistudio.google.com/))
+- A **Strava API Application** ([Strava API Settings](https://www.strava.com/settings/api))
+  - Set the **Authorization Callback Domain** to `localhost`.
 
 ### 2. Installation
-Clone or download the project, then install the dependencies:
 ```bash
 npm install
 ```
 
 ### 3. Environment Variables
-Create a `.env` file in the root directory (you can copy `.env.example`) and fill in your credentials. It is loaded automatically by the server (`dotenv`):
+Copy `.env.example` to `.env` and fill in your credentials (loaded automatically by the server via `dotenv`):
 
 ```env
 GEMINI_API_KEY="your_gemini_api_key_here"
 STRAVA_CLIENT_ID="your_strava_client_id"
 STRAVA_CLIENT_SECRET="your_strava_client_secret"
+SESSION_SECRET="a_random_32_byte_hex_secret"
 ```
 
-> 🔒 The Gemini API key is only used by the Express server (`/api/plan/*` routes) and is never sent to the browser.
+> 🔒 `GEMINI_API_KEY` is only read by the Express server (`/api/plan/*` routes) and is never sent to the browser.
 
-### 4. Run the App
-Start the local development server:
+### 4. Run in Development
 ```bash
 npm run dev
 ```
-Open your browser and navigate to `http://localhost:3000`.
+Open `http://localhost:3000`.
 
 ### 5. Production
 ```bash
 npm run build   # builds the frontend into dist/
-npm start       # serves dist/ + API with NODE_ENV=production (Node >= 22.18)
+npm start       # serves dist/ + API with NODE_ENV=production
 ```
+
+### 6. Scripts
+- `npm run typecheck` — strict TypeScript check (`tsc --noEmit`)
+- `npm run lint` — ESLint
+- `npm test` — Vitest unit tests
+- `npm run build` — production Vite build
 
 ## Customizing the Theme
 
-PaceBuddy uses a dynamic CSS variable system. You can completely change the look and feel of the app by modifying the `:root` variables in `src/index.css`:
+Modify the `:root` and `[data-theme="dark"]` CSS variables in `src/index.css`:
 
 ```css
 :root {
-    --background-color: #F8F5E6;     /* Main background */
-    --secondary-color: #C7E7FE;      /* Badges, decorative icons */
-    --primary-color: #FF661F;        /* Main buttons and accents */
-    --primary-hover-color: #702720;  /* Button hover states */
-    --text-and-borders-color: #26422B; /* Text, brutalist borders, and shadows */
+  --background-color: #f7f3e6;
+  --surface-color: #ffffff;
+  --secondary-color: #dff478;
+  --primary-color: #92bad5;
+  --primary-hover-color: #788ce3;
+  --text-and-borders-color: #17243f;
 }
 ```
-All Tailwind classes (`bg-primary`, `text-foreground`, `shadow-brutal-xl`) will automatically adapt to your new colors!
-

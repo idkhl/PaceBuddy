@@ -21,7 +21,7 @@ export function Header({ isDarkMode, onToggleTheme, logoAsLink = false, actions 
   );
 
   return (
-    <header className="bg-white border-b-4 border-foreground sticky top-0 z-20 shadow-[0_4px_0_0_var(--color-foreground)]">
+    <header className="bg-surface border-b-4 border-foreground sticky top-0 z-20 shadow-[0_4px_0_0_var(--color-foreground)]">
       <div className="max-w-6xl mx-auto px-4 h-20 flex items-center justify-between">
         {logoAsLink ? (
           <Link

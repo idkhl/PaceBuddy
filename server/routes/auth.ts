@@ -11,20 +11,15 @@ import {
 import { describeError, readSession, type Store } from "../middleware.ts";
 import { exchangeAuthorizationCode } from "../services/strava.ts";
 
-/** Small HTML page used as the OAuth popup result. Never interpolate user input in here. */
+/** Small HTML page used as the OAuth popup result. Uses an external script for strict CSP. */
 function oauthResultPage(type: "OAUTH_AUTH_SUCCESS" | "OAUTH_AUTH_ERROR", message: string) {
   return `<!doctype html>
-<html><body>
-  <script>
-    if (window.opener) {
-      window.opener.postMessage({ type: ${JSON.stringify(type)} }, window.location.origin);
-      window.close();
-    } else {
-      window.location.href = '/';
-    }
-  </script>
+<html>
+<body data-oauth-type="${type}">
   <p>${message}</p>
-</body></html>`;
+  <script src="/oauth-callback.js"></script>
+</body>
+</html>`;
 }
 
 export function createAuthRouter(store: Store) {

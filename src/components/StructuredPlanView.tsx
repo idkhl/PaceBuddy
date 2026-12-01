@@ -18,7 +18,7 @@ export function StructuredPlanView({ weeks }: StructuredPlanViewProps) {
       {weeks.map((week) => (
         <div
           key={`${week.weekNumber}-${week.label}`}
-          className="bg-white rounded-2xl border-2 border-foreground shadow-brutal-sm overflow-hidden"
+          className="bg-surface rounded-2xl border-2 border-foreground shadow-brutal-sm overflow-hidden"
         >
           <div className="px-5 py-3.5 bg-bg border-b-2 border-foreground/20 flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display font-black text-lg text-foreground tracking-tight">

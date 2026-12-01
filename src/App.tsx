@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CalendarDays, Loader2, LogOut } from "lucide-react";
 import { api, getErrorMessage, type PlanStreamProgress } from "./api/client.ts";
+import { Footer } from "./components/Footer.tsx";
 import { GoalForm } from "./components/GoalForm.tsx";
 import { Header } from "./components/Header.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
@@ -227,6 +228,7 @@ export default function App() {
           />
         </div>
       </main>
+      <Footer />
     </div>
   );
 }

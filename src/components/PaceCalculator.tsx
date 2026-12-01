@@ -83,7 +83,7 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
                 id="calc-recent-dist"
                 value={recentDist}
                 onChange={(e) => setRecentDist(Number(e.target.value))}
-                className="w-full p-2.5 rounded-lg border-2 border-foreground bg-white text-foreground font-medium text-sm focus:ring-0"
+                className="w-full p-2.5 rounded-lg border-2 border-foreground bg-surface text-foreground font-medium text-sm focus:ring-0"
               >
                 {RACE_DISTANCES.map((d) => (
                   <option key={d.km} value={d.km}>
@@ -103,7 +103,7 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
                 id="calc-target-dist"
                 value={targetDist}
                 onChange={(e) => setTargetDist(Number(e.target.value))}
-                className="w-full p-2.5 rounded-lg border-2 border-foreground bg-white text-foreground font-medium text-sm focus:ring-0"
+                className="w-full p-2.5 rounded-lg border-2 border-foreground bg-surface text-foreground font-medium text-sm focus:ring-0"
               >
                 {RACE_DISTANCES.map((d) => (
                   <option key={d.km} value={d.km}>
@@ -125,7 +125,7 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
                 aria-label="Recent hours"
                 value={recentHours}
                 onChange={(e) => setRecentHours(e.target.value)}
-                className="w-1/3 p-2.5 rounded-lg border-2 border-foreground bg-white text-foreground text-center font-medium focus:ring-0"
+                className="w-1/3 p-2.5 rounded-lg border-2 border-foreground bg-surface text-foreground text-center font-medium focus:ring-0"
                 placeholder="HH"
               />
               <input
@@ -135,7 +135,7 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
                 aria-label="Recent minutes"
                 value={recentMinutes}
                 onChange={(e) => setRecentMinutes(e.target.value)}
-                className="w-1/3 p-2.5 rounded-lg border-2 border-foreground bg-white text-foreground text-center font-medium focus:ring-0"
+                className="w-1/3 p-2.5 rounded-lg border-2 border-foreground bg-surface text-foreground text-center font-medium focus:ring-0"
                 placeholder="MM"
               />
               <input
@@ -145,7 +145,7 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
                 aria-label="Recent seconds"
                 value={recentSeconds}
                 onChange={(e) => setRecentSeconds(e.target.value)}
-                className="w-1/3 p-2.5 rounded-lg border-2 border-foreground bg-white text-foreground text-center font-medium focus:ring-0"
+                className="w-1/3 p-2.5 rounded-lg border-2 border-foreground bg-surface text-foreground text-center font-medium focus:ring-0"
                 placeholder="SS"
               />
             </div>

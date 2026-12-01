@@ -12,7 +12,7 @@ const sampleSession: Session = {
 };
 
 describe("SQLite database (sessions & plans)", () => {
-  it("stores, retrieves, updates, and deletes sessions", () => {
+  it("stores, retrieves, updates, and deletes sessions with Strava cache timestamp", () => {
     const store = createDatabase(":memory:");
     try {
       const now = 1_700_000_000_000;
@@ -40,12 +40,14 @@ describe("SQLite database (sessions & plans)", () => {
           },
         ],
         zones: { heart_rate: { zones: [] } },
+        fetchedAt: now + 500,
       });
 
       const updated = store.sessions.get("sid-1", now + 1000);
       expect(updated?.runs).toHaveLength(1);
       expect(updated?.runs?.[0].name).toBe("Tempo");
       expect(updated?.zones).toEqual({ heart_rate: { zones: [] } });
+      expect(updated?.strava_fetched_at).toBe(now + 500);
 
       store.sessions.delete("sid-1");
       expect(store.sessions.get("sid-1", now + 1000)).toBeUndefined();
@@ -92,18 +94,29 @@ describe("SQLite database (sessions & plans)", () => {
     }
   });
 
-  it("scopes saved plans to each athlete", () => {
+  it("scopes saved plans, rename, and delete to each athlete", () => {
     const store = createDatabase(":memory:");
     try {
-      const id1 = store.plans.create("athlete-1", "5k Plan", "# Plan A");
-      store.plans.create("athlete-2", "Marathon Plan", "# Plan B");
+      const id1 = Number(store.plans.create("athlete-1", "5k Plan", "# Plan A"));
+      const id2 = Number(store.plans.create("athlete-2", "Marathon Plan", "# Plan B"));
 
+      // Athlete 2 cannot rename or delete Athlete 1's plan
+      expect(store.plans.rename(id1, "athlete-2", "Hacked")).toBe(false);
+      expect(store.plans.delete(id1, "athlete-2")).toBe(false);
+
+      // Athlete 1 can rename their own plan
+      expect(store.plans.rename(id1, "athlete-1", "Spring 5k Plan")).toBe(true);
       const athlete1Plans = store.plans.listByAthlete("athlete-1");
       expect(athlete1Plans).toHaveLength(1);
-      expect(athlete1Plans[0].id).toBe(Number(id1));
-      expect(athlete1Plans[0].title).toBe("5k Plan");
-      expect(athlete1Plans[0].plan_text).toBe("# Plan A");
+      expect(athlete1Plans[0].title).toBe("Spring 5k Plan");
       expect("athlete_id" in athlete1Plans[0]).toBe(false);
+
+      // Athlete 1 can delete their own plan
+      expect(store.plans.delete(id1, "athlete-1")).toBe(true);
+      expect(store.plans.delete(id1, "athlete-1")).toBe(false);
+      expect(store.plans.listByAthlete("athlete-1")).toHaveLength(0);
+      expect(store.plans.listByAthlete("athlete-2")).toHaveLength(1);
+      expect(store.plans.listByAthlete("athlete-2")[0].id).toBe(id2);
     } finally {
       store.close();
     }

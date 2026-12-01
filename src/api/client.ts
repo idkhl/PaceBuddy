@@ -1,4 +1,15 @@
-import type { GoalInput, PlanInput, RunSummary, StoredPlan } from "../../shared/types.ts";
+import type {
+  GoalInput,
+  PlanInput,
+  RunSummary,
+  StoredPlan,
+  StructuredPlan,
+} from "../../shared/types.ts";
+
+export interface PlanStreamProgress {
+  receivedChars: number;
+  weeksDetected: number;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -37,22 +48,108 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-function postJson<T>(url: string, body?: unknown): Promise<T> {
+function sendJson<T>(method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<T> {
   return requestJson<T>(url, {
-    method: "POST",
+    method,
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 }
 
+async function generatePlanStream(
+  input: PlanInput,
+  onProgress?: (progress: PlanStreamProgress) => void,
+): Promise<StructuredPlan> {
+  const res = await fetch("/api/plan/generate", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify(input),
+  });
+
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!res.ok) {
+    const data = contentType.includes("application/json") ? await res.json().catch(() => null) : null;
+    const message =
+      data && typeof data === "object" && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Request failed (${res.status})`;
+    throw new ApiError(message, res.status);
+  }
+
+  // Fallback if a proxy or server returned plain JSON
+  if (contentType.includes("application/json")) {
+    const data = (await res.json()) as { plan: StructuredPlan };
+    return data.plan;
+  }
+
+  if (!res.body) {
+    throw new ApiError("Empty response stream", res.status);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalPlan: StructuredPlan | null = null;
+
+  const processBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (dataLines.length === 0) return;
+
+    const payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    if (eventName === "progress" && onProgress) {
+      onProgress({
+        receivedChars: Number(payload.receivedChars ?? 0),
+        weeksDetected: Number(payload.weeksDetected ?? 0),
+      });
+    } else if (eventName === "done") {
+      finalPlan = payload.plan as StructuredPlan;
+    } else if (eventName === "error") {
+      throw new ApiError(String(payload.error || "Failed to generate plan"), 502);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() ?? "";
+    for (const block of blocks) {
+      if (block.trim()) processBlock(block);
+    }
+  }
+  if (buffer.trim()) processBlock(buffer);
+
+  if (!finalPlan) {
+    throw new ApiError("Stream ended before the plan completed", 502);
+  }
+  return finalPlan;
+}
+
 export const api = {
   getAuthStatus: () => requestJson<{ authenticated: boolean }>("/api/auth/status"),
   getAuthUrl: () => requestJson<{ url: string }>("/api/auth/url"),
-  logout: () => postJson<{ success: boolean }>("/api/auth/logout"),
-  getActivities: () => requestJson<{ activities: RunSummary[]; zones: unknown }>("/api/strava/activities"),
+  logout: () => sendJson<{ success: boolean }>("POST", "/api/auth/logout"),
+  getActivities: (refresh = false) =>
+    requestJson<{ activities: RunSummary[]; zones: unknown; cached?: boolean; fetchedAt?: number }>(
+      refresh ? "/api/strava/activities?refresh=true" : "/api/strava/activities",
+    ),
   getSavedPlans: () => requestJson<StoredPlan[]>("/api/plans"),
   savePlan: (title: string, planText: string) =>
-    postJson<{ id: number; success: boolean }>("/api/plans", { title, plan_text: planText }),
-  generatePlan: (input: PlanInput) => postJson<{ plan: string }>("/api/plan/generate", input),
-  suggestTimeGoal: (input: GoalInput) => postJson<{ time: string }>("/api/plan/suggest-time", input),
+    sendJson<{ id: number; success: boolean }>("POST", "/api/plans", { title, plan_text: planText }),
+  renamePlan: (id: number, title: string) =>
+    sendJson<{ id: number; title: string; success: boolean }>("PATCH", `/api/plans/${id}`, { title }),
+  deletePlan: (id: number) => sendJson<{ success: boolean }>("DELETE", `/api/plans/${id}`),
+  generatePlan: generatePlanStream,
+  suggestTimeGoal: (input: GoalInput) =>
+    sendJson<{ time: string }>("POST", "/api/plan/suggest-time", input),
 };

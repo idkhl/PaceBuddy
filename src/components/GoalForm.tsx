@@ -89,6 +89,7 @@ export function GoalForm({
                 <input
                   id="goal-race-date"
                   type="date"
+                  min={new Date().toISOString().slice(0, 10)}
                   value={raceDate}
                   onChange={(e) => onRaceDateChange(e.target.value)}
                   className={INPUT_CLASS}
@@ -163,7 +164,11 @@ export function GoalForm({
                   min={1}
                   max={7}
                   value={sessionsPerWeek}
-                  onChange={(e) => onSessionsPerWeekChange(Number(e.target.value))}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    if (!Number.isFinite(parsed)) return;
+                    onSessionsPerWeekChange(Math.min(7, Math.max(1, Math.round(parsed))));
+                  }}
                   className={INPUT_CLASS}
                 />
               </div>

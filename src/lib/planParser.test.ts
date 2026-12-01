@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePlanSections } from "./planParser.ts";
+import { parsePlanSections, parseStoredPlan } from "./planParser.ts";
 
 describe("parsePlanSections", () => {
   it("returns empty sections for an empty plan", () => {
@@ -38,7 +38,8 @@ Not a bullet line
   });
 
   it("handles CRLF line endings and different heading levels", () => {
-    const markdown = "## overview\r\nShort summary.\r\n\r\n## PLAN\r\nWeek 1 details\r\n\r\n### tips\r\n- Stretch daily.";
+    const markdown =
+      "## overview\r\nShort summary.\r\n\r\n## PLAN\r\nWeek 1 details\r\n\r\n### tips\r\n- Stretch daily.";
     const parsed = parsePlanSections(markdown);
     expect(parsed.overview).toBe("Short summary.");
     expect(parsed.weekly).toBe("Week 1 details");
@@ -53,5 +54,35 @@ Not a bullet line
       tips: "",
       tipsArray: [],
     });
+  });
+});
+
+describe("parseStoredPlan", () => {
+  it("detects and parses structured JSON plans", () => {
+    const structured = {
+      overview: "Build steadily.",
+      weeks: [
+        {
+          weekNumber: 1,
+          label: "Week 1",
+          sessions: [{ day: "Tue", type: "Easy", summary: "5km easy" }],
+        },
+      ],
+      tips: ["Sleep well."],
+    };
+    const res = parseStoredPlan(JSON.stringify(structured));
+    expect(res.kind).toBe("structured");
+    if (res.kind === "structured") {
+      expect(res.data).toEqual(structured);
+    }
+  });
+
+  it("falls back to legacy Markdown for non-JSON stored plans", () => {
+    const md = "# Overview\nHi\n# Plan\nWeek 1\n# Tips\n- Rest";
+    const res = parseStoredPlan(md);
+    expect(res.kind).toBe("markdown");
+    if (res.kind === "markdown") {
+      expect(res.data.overview).toBe("Hi");
+    }
   });
 });

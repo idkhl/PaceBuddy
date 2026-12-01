@@ -52,9 +52,56 @@ export interface PlanInput extends GoalInput {
   timeGoal: string;
 }
 
+export interface PlanSession {
+  day: string;
+  type: string;
+  summary: string;
+  notes?: string;
+}
+
+export interface PlanWeek {
+  weekNumber: number;
+  label: string;
+  focus?: string;
+  sessions: PlanSession[];
+}
+
+export interface StructuredPlan {
+  overview: string;
+  weeks: PlanWeek[];
+  tips: string[];
+}
+
 export interface StoredPlan {
   id: number;
   title: string;
   plan_text: string;
   created_at: string;
+}
+
+export function isStructuredPlan(value: unknown): value is StructuredPlan {
+  if (typeof value !== "object" || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.overview !== "string") return false;
+  if (!Array.isArray(obj.weeks) || obj.weeks.length === 0) return false;
+  if (!Array.isArray(obj.tips)) return false;
+
+  const validWeeks = obj.weeks.every((w) => {
+    if (typeof w !== "object" || w === null) return false;
+    const week = w as Record<string, unknown>;
+    if (typeof week.weekNumber !== "number" || typeof week.label !== "string") return false;
+    if (!Array.isArray(week.sessions)) return false;
+    return week.sessions.every((s) => {
+      if (typeof s !== "object" || s === null) return false;
+      const sess = s as Record<string, unknown>;
+      return (
+        typeof sess.day === "string" &&
+        typeof sess.type === "string" &&
+        typeof sess.summary === "string"
+      );
+    });
+  });
+
+  const validTips = obj.tips.every((t) => typeof t === "string");
+  return validWeeks && validTips;
 }

@@ -1,12 +1,27 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, Calendar, Loader2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  Info,
+  Loader2,
+  Pencil,
+  PersonStanding,
+  Trash2,
+  X,
+} from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { StoredPlan } from "../shared/types.ts";
-import { api } from "./api/client.ts";
+import { api, getErrorMessage } from "./api/client.ts";
 import { Header } from "./components/Header.tsx";
+import { StructuredPlanView } from "./components/StructuredPlanView.tsx";
+import { BrutalButton } from "./components/ui/BrutalButton.tsx";
+import { useAppState } from "./context/AppStateContext.ts";
 import { useTheme } from "./hooks/useTheme.ts";
+import { useToast } from "./hooks/useToast.ts";
+import { parseStoredPlan } from "./lib/planParser.ts";
 
 /** SQLite stores CURRENT_TIMESTAMP in UTC without a timezone suffix ("YYYY-MM-DD HH:MM:SS"). */
 function formatPlanDate(createdAt: string): string {
@@ -17,19 +32,37 @@ function formatPlanDate(createdAt: string): string {
 
 export default function SavedPlans() {
   const { isDarkMode, toggleTheme } = useTheme();
+  const { isAuthenticated, loading: authLoading } = useAppState();
+  const toast = useToast();
+
   const [plans, setPlans] = useState<StoredPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedPlan, setSelectedPlan] = useState<StoredPlan | null>(null);
 
+  // Inline rename & delete confirmation state
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+
     let active = true;
     (async () => {
       try {
         const data = await api.getSavedPlans();
-        if (active) setPlans(data);
-      } catch {
-        if (active) setError("Failed to load plans. Make sure you are logged in.");
+        if (active) {
+          setPlans(data);
+          setSelectedPlan((prev) => prev ?? data[0] ?? null);
+        }
+      } catch (err: unknown) {
+        if (active) setError(getErrorMessage(err, "Failed to load plans."));
       } finally {
         if (active) setLoading(false);
       }
@@ -37,7 +70,56 @@ export default function SavedPlans() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, isAuthenticated]);
+
+  const resolvedSelected = useMemo(
+    () => (selectedPlan ? parseStoredPlan(selectedPlan.plan_text) : null),
+    [selectedPlan],
+  );
+
+  const startRename = (plan: StoredPlan) => {
+    setEditingId(plan.id);
+    setDraftTitle(plan.title);
+    setConfirmDeleteId(null);
+  };
+
+  const commitRename = async (id: number) => {
+    const trimmed = draftTitle.trim();
+    if (!trimmed) {
+      toast.error("Plan title cannot be empty.");
+      return;
+    }
+    setBusyId(id);
+    try {
+      await api.renamePlan(id, trimmed);
+      setPlans((prev) => prev.map((p) => (p.id === id ? { ...p, title: trimmed } : p)));
+      setSelectedPlan((prev) => (prev?.id === id ? { ...prev, title: trimmed } : prev));
+      setEditingId(null);
+      toast.success("Plan renamed.");
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Could not rename plan."));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    setBusyId(id);
+    try {
+      await api.deletePlan(id);
+      setPlans((prev) => {
+        const remaining = prev.filter((p) => p.id !== id);
+        setSelectedPlan((curr) => (curr?.id === id ? remaining[0] ?? null : curr));
+        return remaining;
+      });
+      setConfirmDeleteId(null);
+      toast.info("Plan deleted.");
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Could not delete plan."));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-bg selection:bg-primary selection:text-white pb-20">
@@ -61,9 +143,22 @@ export default function SavedPlans() {
           Saved Training Plans
         </h1>
 
-        {loading ? (
+        {authLoading || loading ? (
           <div className="flex justify-center py-20">
             <Loader2 className="w-10 h-10 animate-spin text-primary" />
+          </div>
+        ) : !isAuthenticated ? (
+          <div className="bg-white border-4 border-foreground shadow-brutal p-10 rounded-2xl text-center text-foreground font-medium">
+            <p className="text-xl font-bold mb-2">Connect your Strava account to save plans.</p>
+            <p className="opacity-70 mb-6">
+              Saved plans are tied to your Strava account so you can access them anytime.
+            </p>
+            <Link
+              to="/"
+              className="inline-block bg-primary text-white font-bold px-6 py-3 rounded-xl border-2 border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs active:translate-y-1 active:shadow-none transition-all"
+            >
+              Go to Dashboard
+            </Link>
           </div>
         ) : error ? (
           <div className="bg-white border-4 border-foreground shadow-brutal p-8 rounded-2xl text-center text-foreground font-bold">
@@ -88,40 +183,181 @@ export default function SavedPlans() {
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <div className="lg:col-span-4 space-y-4">
-              {plans.map((plan) => (
-                <button
-                  type="button"
-                  key={plan.id}
-                  onClick={() => setSelectedPlan(plan)}
-                  className={`w-full text-left p-5 rounded-2xl border-4 transition-all cursor-pointer ${
-                    selectedPlan?.id === plan.id
-                      ? "bg-primary text-white border-foreground shadow-brutal translate-y-[-2px]"
-                      : "bg-white text-foreground border-foreground shadow-brutal-sm hover:translate-y-[-2px] hover:shadow-brutal"
-                  }`}
-                >
-                  <h3 className="font-display font-black text-lg mb-1 truncate">{plan.title}</h3>
-                  <p
-                    className={`text-xs font-bold ${
-                      selectedPlan?.id === plan.id ? "text-white/80" : "text-foreground/60"
+              {plans.map((plan) => {
+                const isSelected = selectedPlan?.id === plan.id;
+                const isEditing = editingId === plan.id;
+                const isConfirmingDelete = confirmDeleteId === plan.id;
+                const isBusy = busyId === plan.id;
+
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-2xl border-4 transition-all ${
+                      isSelected
+                        ? "bg-primary text-white border-foreground shadow-brutal translate-y-[-2px]"
+                        : "bg-white text-foreground border-foreground shadow-brutal-sm hover:translate-y-[-2px] hover:shadow-brutal"
                     }`}
                   >
-                    Generated on {formatPlanDate(plan.created_at)}
-                  </p>
-                </button>
-              ))}
+                    {isEditing ? (
+                      <div className="p-4 space-y-3">
+                        <input
+                          type="text"
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") commitRename(plan.id);
+                            if (e.key === "Escape") setEditingId(null);
+                          }}
+                          maxLength={200}
+                          aria-label="Plan title"
+                          className="w-full p-2 rounded-lg border-2 border-foreground bg-white text-foreground text-sm font-bold"
+                          autoFocus
+                        />
+                        <div className="flex gap-2 justify-end">
+                          <BrutalButton
+                            variant="surface"
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={() => setEditingId(null)}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Cancel
+                          </BrutalButton>
+                          <BrutalButton
+                            variant="secondary"
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={() => commitRename(plan.id)}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Save
+                          </BrutalButton>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-5 flex items-start justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlan(plan)}
+                          className="flex-1 min-w-0 text-left cursor-pointer"
+                        >
+                          <h3 className="font-display font-black text-lg mb-1 truncate">
+                            {plan.title}
+                          </h3>
+                          <p
+                            className={`text-xs font-bold ${
+                              isSelected ? "text-white/80" : "text-foreground/60"
+                            }`}
+                          >
+                            Generated on {formatPlanDate(plan.created_at)}
+                          </p>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startRename(plan)}
+                            aria-label={`Rename ${plan.title}`}
+                            title="Rename plan"
+                            className={`p-1.5 rounded-lg border-2 border-transparent transition-colors cursor-pointer ${
+                              isSelected
+                                ? "hover:bg-white/20 text-white"
+                                : "hover:bg-foreground/10 text-foreground/70"
+                            }`}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(isConfirmingDelete ? null : plan.id);
+                              setEditingId(null);
+                            }}
+                            aria-label={`Delete ${plan.title}`}
+                            title="Delete plan"
+                            className={`p-1.5 rounded-lg border-2 border-transparent transition-colors cursor-pointer ${
+                              isSelected
+                                ? "hover:bg-white/20 text-white"
+                                : "hover:bg-rose-500/15 text-foreground/70 hover:text-rose-600"
+                            }`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {isConfirmingDelete && (
+                      <div className="px-5 pb-4 pt-2 border-t-2 border-foreground/20 flex items-center justify-between gap-2 text-xs font-bold">
+                        <span>Delete this plan?</span>
+                        <div className="flex gap-2">
+                          <BrutalButton
+                            variant="surface"
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </BrutalButton>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDelete(plan.id)}
+                            className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg border-2 border-foreground shadow-brutal-sm cursor-pointer disabled:opacity-50"
+                          >
+                            {isBusy ? "Deleting..." : "Delete"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="lg:col-span-8">
-              {selectedPlan ? (
-                <div className="bg-white rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-10">
-                  <h2 className="font-display font-black text-2xl mb-6 pb-4 border-b-4 border-foreground/10">
+              {selectedPlan && resolvedSelected ? (
+                <div className="bg-white rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-10 space-y-6">
+                  <h2 className="font-display font-black text-2xl pb-4 border-b-4 border-foreground/10">
                     {selectedPlan.title}
                   </h2>
-                  <div className="prose prose-stone prose-p:text-foreground/80 prose-li:text-foreground/80 prose-headings:font-display prose-headings:font-black prose-headings:tracking-tight prose-a:text-primary max-w-none">
-                    <div className="markdown-body">
-                      <Markdown remarkPlugins={[remarkGfm]}>{selectedPlan.plan_text}</Markdown>
+
+                  {resolvedSelected.kind === "structured" ? (
+                    <div className="space-y-6">
+                      {resolvedSelected.data.overview && (
+                        <div className="bg-secondary/60 rounded-2xl border-2 border-foreground p-5">
+                          <div className="flex items-center gap-2 font-display font-black text-base uppercase tracking-wider mb-2">
+                            <Info className="w-5 h-5 stroke-[2.5]" />
+                            Overview
+                          </div>
+                          <p className="text-sm font-medium text-foreground/90 leading-relaxed">
+                            {resolvedSelected.data.overview}
+                          </p>
+                        </div>
+                      )}
+
+                      <StructuredPlanView weeks={resolvedSelected.data.weeks} />
+
+                      {resolvedSelected.data.tips.length > 0 && (
+                        <div className="bg-bg rounded-2xl border-2 border-foreground p-5">
+                          <div className="flex items-center gap-2 font-display font-black text-base uppercase tracking-wider mb-3">
+                            <PersonStanding className="w-5 h-5 stroke-[2.5]" />
+                            Buddy&apos;s Tips
+                          </div>
+                          <ul className="space-y-2 text-sm font-medium text-foreground/85 list-disc pl-5">
+                            {resolvedSelected.data.tips.map((tip, i) => (
+                              <li key={i}>{tip}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  ) : (
+                    <div className="prose prose-stone prose-p:text-foreground/80 prose-li:text-foreground/80 prose-headings:font-display prose-headings:font-black prose-headings:tracking-tight prose-a:text-primary max-w-none">
+                      <div className="markdown-body">
+                        <Markdown remarkPlugins={[remarkGfm]}>{resolvedSelected.raw}</Markdown>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="bg-foreground/5 rounded-3xl border-4 border-dashed border-foreground/30 p-10 h-[500px] flex items-center justify-center text-foreground/50 font-bold text-center">

@@ -8,6 +8,7 @@ import {
   formatTimeGoal,
   predictRiegelTime,
 } from "../lib/running.ts";
+import { useToast } from "../hooks/useToast.ts";
 import { BrutalButton } from "./ui/BrutalButton.tsx";
 
 interface PaceCalculatorProps {
@@ -15,6 +16,7 @@ interface PaceCalculatorProps {
 }
 
 export function PaceCalculator({ onApply }: PaceCalculatorProps) {
+  const toast = useToast();
   const [open, setOpen] = useState(false);
   const [recentDist, setRecentDist] = useState<number>(5);
   const [recentHours, setRecentHours] = useState<string>("0");
@@ -35,7 +37,7 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
 
   const handleApply = () => {
     if (!estimatedTimeSecs) {
-      alert("Please enter a valid recent time first.");
+      toast.error("Please enter a valid recent time first.");
       return;
     }
     onApply(distanceKmToRaceLength(targetDist), formatTimeGoal(estimatedTimeSecs));

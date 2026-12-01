@@ -7,6 +7,7 @@ export const DB_PATH = process.env.DB_PATH || path.join(process.cwd(), "pacebudd
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+export const STRAVA_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 // SameSite=None is required when the app runs inside an iframe (AI Studio).
 export const COOKIE_OPTIONS = { secure: true, sameSite: "none", httpOnly: true } as const;

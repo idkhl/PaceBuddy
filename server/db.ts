@@ -8,9 +8,10 @@ export interface Session {
   refresh_token: string;
   expires_at: number;
   athlete_id: string;
-  // Last activities fetched from Strava, reused to build the Gemini prompts.
+  // Last activities fetched from Strava, reused to build the Gemini prompts & cache responses.
   runs?: RunSummary[];
   zones?: unknown;
+  strava_fetched_at?: number;
 }
 
 interface SessionRow {
@@ -21,6 +22,7 @@ interface SessionRow {
   expires_at: number;
   runs_json: string | null;
   zones_json: string | null;
+  strava_fetched_at: number | null;
   session_expires_at: number;
 }
 
@@ -57,19 +59,26 @@ export function createDatabase(dbPath: string) {
       expires_at INTEGER NOT NULL,
       runs_json TEXT,
       zones_json TEXT,
+      strava_fetched_at INTEGER,
       created_at INTEGER NOT NULL,
       session_expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(session_expires_at);
   `);
 
+  // Safe migration for databases created before strava_fetched_at was added
+  const sessionCols = db.prepare(`PRAGMA table_info(sessions)`).all() as { name: string }[];
+  if (!sessionCols.some((c) => c.name === "strava_fetched_at")) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN strava_fetched_at INTEGER`);
+  }
+
   const selectSession = db.prepare<[string], SessionRow>(
-    `SELECT id, athlete_id, access_token, refresh_token, expires_at, runs_json, zones_json, session_expires_at
+    `SELECT id, athlete_id, access_token, refresh_token, expires_at, runs_json, zones_json, strava_fetched_at, session_expires_at
      FROM sessions WHERE id = ?`,
   );
   const upsertSession = db.prepare(`
-    INSERT INTO sessions (id, athlete_id, access_token, refresh_token, expires_at, runs_json, zones_json, created_at, session_expires_at)
-    VALUES (@id, @athlete_id, @access_token, @refresh_token, @expires_at, @runs_json, @zones_json, @created_at, @session_expires_at)
+    INSERT INTO sessions (id, athlete_id, access_token, refresh_token, expires_at, runs_json, zones_json, strava_fetched_at, created_at, session_expires_at)
+    VALUES (@id, @athlete_id, @access_token, @refresh_token, @expires_at, @runs_json, @zones_json, @strava_fetched_at, @created_at, @session_expires_at)
     ON CONFLICT(id) DO UPDATE SET
       athlete_id = excluded.athlete_id,
       access_token = excluded.access_token,
@@ -77,6 +86,7 @@ export function createDatabase(dbPath: string) {
       expires_at = excluded.expires_at,
       runs_json = excluded.runs_json,
       zones_json = excluded.zones_json,
+      strava_fetched_at = excluded.strava_fetched_at,
       session_expires_at = excluded.session_expires_at
   `);
   const updateSessionTokens = db.prepare(`
@@ -86,17 +96,21 @@ export function createDatabase(dbPath: string) {
   `);
   const updateSessionStrava = db.prepare(`
     UPDATE sessions
-    SET runs_json = @runs_json, zones_json = @zones_json
+    SET runs_json = @runs_json, zones_json = @zones_json, strava_fetched_at = @strava_fetched_at
     WHERE id = @id
   `);
   const deleteSession = db.prepare(`DELETE FROM sessions WHERE id = ?`);
   const deleteExpiredSessions = db.prepare(`DELETE FROM sessions WHERE session_expires_at <= ?`);
 
   const selectPlans = db.prepare<[string], StoredPlan>(
-    `SELECT id, title, plan_text, created_at FROM plans WHERE athlete_id = ? ORDER BY created_at DESC`,
+    `SELECT id, title, plan_text, created_at FROM plans WHERE athlete_id = ? ORDER BY created_at DESC, id DESC`,
   );
   const insertPlan = db.prepare(
     `INSERT INTO plans (athlete_id, title, plan_text) VALUES (?, ?, ?)`,
+  );
+  const deletePlanStmt = db.prepare(`DELETE FROM plans WHERE id = ? AND athlete_id = ?`);
+  const renamePlanStmt = db.prepare(
+    `UPDATE plans SET title = ? WHERE id = ? AND athlete_id = ?`,
   );
 
   const sessions = {
@@ -114,6 +128,7 @@ export function createDatabase(dbPath: string) {
         expires_at: row.expires_at,
         runs: safeJsonParse<RunSummary[]>(row.runs_json),
         zones: safeJsonParse<unknown>(row.zones_json),
+        strava_fetched_at: row.strava_fetched_at ?? undefined,
       };
     },
 
@@ -126,6 +141,7 @@ export function createDatabase(dbPath: string) {
         expires_at: session.expires_at,
         runs_json: session.runs ? JSON.stringify(session.runs) : null,
         zones_json: session.zones !== undefined ? JSON.stringify(session.zones) : null,
+        strava_fetched_at: session.strava_fetched_at ?? null,
         created_at: now,
         session_expires_at: now + ttlMs,
       });
@@ -138,11 +154,15 @@ export function createDatabase(dbPath: string) {
       updateSessionTokens.run({ id: sessionId, ...tokens });
     },
 
-    updateStravaData(sessionId: string, data: { runs: RunSummary[]; zones: unknown }): void {
+    updateStravaData(
+      sessionId: string,
+      data: { runs: RunSummary[]; zones: unknown; fetchedAt?: number },
+    ): void {
       updateSessionStrava.run({
         id: sessionId,
         runs_json: JSON.stringify(data.runs),
         zones_json: data.zones !== undefined ? JSON.stringify(data.zones) : null,
+        strava_fetched_at: data.fetchedAt ?? Date.now(),
       });
     },
 
@@ -162,6 +182,14 @@ export function createDatabase(dbPath: string) {
 
     create(athleteId: string, title: string, planText: string): number | bigint {
       return insertPlan.run(athleteId, title, planText).lastInsertRowid;
+    },
+
+    delete(id: number, athleteId: string): boolean {
+      return deletePlanStmt.run(id, athleteId).changes > 0;
+    },
+
+    rename(id: number, athleteId: string, title: string): boolean {
+      return renamePlanStmt.run(title, id, athleteId).changes > 0;
     },
   };
 

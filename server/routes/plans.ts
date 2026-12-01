@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import {
   describeError,
   rateLimit,
@@ -14,7 +14,17 @@ import {
   parsePlanInput,
   TIME_RE,
 } from "../plan.ts";
-import { generateText } from "../services/gemini.ts";
+import { generateStructuredPlan, generateText } from "../services/gemini.ts";
+
+function parsePlanId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function writeSseEvent(res: Response, event: string, data: unknown) {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
 
 export function createPlansRouter(store: Store) {
   const router = Router();
@@ -34,15 +44,20 @@ export function createPlansRouter(store: Store) {
   router.post("/api/plans", auth, (req, res) => {
     const { session } = req as AuthenticatedRequest;
     const { title, plan_text } = req.body ?? {};
-    if (typeof title !== "string" || typeof plan_text !== "string" || !title.trim() || !plan_text.trim()) {
+    if (
+      typeof title !== "string" ||
+      typeof plan_text !== "string" ||
+      !title.trim() ||
+      !plan_text.trim()
+    ) {
       return res.status(400).json({ error: "Missing title or plan_text" });
     }
-    if (title.length > 200 || plan_text.length > 50_000) {
+    if (title.length > 200 || plan_text.length > 100_000) {
       return res.status(400).json({ error: "Plan is too large" });
     }
 
     try {
-      const id = store.plans.create(session.athlete_id, title, plan_text);
+      const id = store.plans.create(session.athlete_id, title.trim(), plan_text);
       res.json({ id, success: true });
     } catch (err) {
       console.error("Failed to save plan:", describeError(err));
@@ -50,15 +65,79 @@ export function createPlansRouter(store: Store) {
     }
   });
 
-  // Works for both guests and Strava users
+  router.patch("/api/plans/:id", auth, (req, res) => {
+    const { session } = req as AuthenticatedRequest;
+    const id = parsePlanId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid plan id" });
+
+    const rawTitle = req.body?.title;
+    const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+    if (!title || title.length > 200) {
+      return res.status(400).json({ error: "Title must be between 1 and 200 characters" });
+    }
+
+    try {
+      const updated = store.plans.rename(id, session.athlete_id, title);
+      if (!updated) return res.status(404).json({ error: "Plan not found" });
+      res.json({ id, title, success: true });
+    } catch (err) {
+      console.error("Failed to rename plan:", describeError(err));
+      res.status(500).json({ error: "Failed to rename plan" });
+    }
+  });
+
+  router.delete("/api/plans/:id", auth, (req, res) => {
+    const { session } = req as AuthenticatedRequest;
+    const id = parsePlanId(req.params.id);
+    if (!id) return res.status(400).json({ error: "Invalid plan id" });
+
+    try {
+      const deleted = store.plans.delete(id, session.athlete_id);
+      if (!deleted) return res.status(404).json({ error: "Plan not found" });
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Failed to delete plan:", describeError(err));
+      res.status(500).json({ error: "Failed to delete plan" });
+    }
+  });
+
+  // Works for both guests and Strava users; supports SSE streaming when Accept: text/event-stream
   router.post("/api/plan/generate", aiRateLimit, async (req, res) => {
     const { value: input, error } = parsePlanInput(req.body);
     if (!input) return res.status(400).json({ error });
 
     const { session } = readSession(store, req);
+    const prompt = buildPlanPrompt(input, session?.runs ?? [], session?.zones);
+    const wantsStream = Boolean(req.headers.accept?.includes("text/event-stream"));
+
+    if (wantsStream) {
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.flushHeaders?.();
+
+      try {
+        const plan = await generateStructuredPlan(prompt, (progress) => {
+          if (!res.writableEnded) {
+            writeSseEvent(res, "progress", progress);
+          }
+        });
+        if (!res.writableEnded) {
+          writeSseEvent(res, "done", { plan });
+          res.end();
+        }
+      } catch (err) {
+        console.error("Error streaming plan:", describeError(err));
+        if (!res.writableEnded) {
+          writeSseEvent(res, "error", { error: "Failed to generate plan" });
+          res.end();
+        }
+      }
+      return;
+    }
+
     try {
-      const plan = await generateText(buildPlanPrompt(input, session?.runs ?? [], session?.zones));
-      if (!plan) return res.status(502).json({ error: "The AI returned an empty plan" });
+      const plan = await generateStructuredPlan(prompt);
       res.json({ plan });
     } catch (err) {
       console.error("Error generating plan:", describeError(err));

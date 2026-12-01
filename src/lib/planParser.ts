@@ -1,3 +1,5 @@
+import { isStructuredPlan, type StructuredPlan } from "../../shared/types.ts";
+
 export interface ParsedPlan {
   overview: string;
   weekly: string;
@@ -5,12 +7,16 @@ export interface ParsedPlan {
   tipsArray: string[];
 }
 
+export type ResolvedPlan =
+  | { kind: "structured"; data: StructuredPlan }
+  | { kind: "markdown"; data: ParsedPlan; raw: string };
+
 function extractSection(plan: string, regex: RegExp): string {
   const match = plan.match(regex);
   return match ? match[1].trim() : "";
 }
 
-/** Splits the Markdown plan returned by Gemini into Overview, Plan, and Tips sections. */
+/** Splits a legacy Markdown plan into Overview, Plan, and Tips sections. */
 export function parsePlanSections(plan: string): ParsedPlan {
   if (!plan) {
     return { overview: "", weekly: "", tips: "", tipsArray: [] };
@@ -34,4 +40,20 @@ export function parsePlanSections(plan: string): ParsedPlan {
   }
 
   return { overview, weekly, tips, tipsArray };
+}
+
+/** Resolves a stored `plan_text` (either new StructuredPlan JSON or legacy Markdown). */
+export function parseStoredPlan(raw: string): ResolvedPlan {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isStructuredPlan(parsed)) {
+        return { kind: "structured", data: parsed };
+      }
+    } catch {
+      // Fall through to legacy Markdown parsing
+    }
+  }
+  return { kind: "markdown", data: parsePlanSections(raw), raw };
 }

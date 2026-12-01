@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { TrendingUp } from "lucide-react";
+import { RefreshCw, TrendingUp } from "lucide-react";
 import { format } from "date-fns";
 import type { ManualFitness, RunSummary } from "../../shared/types.ts";
 import { formatPace } from "../lib/running.ts";
@@ -8,6 +8,9 @@ interface RecentRunsProps {
   activities: RunSummary[];
   manualFitness: ManualFitness;
   onManualFitnessChange: (next: ManualFitness) => void;
+  canRefresh?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }
 
 const MANUAL_FREQUENCIES = [
@@ -17,7 +20,14 @@ const MANUAL_FREQUENCIES = [
   "5+ times a week",
 ];
 
-export function RecentRuns({ activities, manualFitness, onManualFitnessChange }: RecentRunsProps) {
+export function RecentRuns({
+  activities,
+  manualFitness,
+  onManualFitnessChange,
+  canRefresh = false,
+  refreshing = false,
+  onRefresh,
+}: RecentRunsProps) {
   return (
     <motion.section
       initial={{ opacity: 0, x: -20 }}
@@ -33,9 +43,23 @@ export function RecentRuns({ activities, manualFitness, onManualFitnessChange }:
             </div>
             <h2 className="text-2xl uppercase tracking-widest">Recent Runs</h2>
           </div>
-          <span className="text-sm font-black bg-white text-foreground border-2 border-foreground shadow-brutal-sm px-3 py-1 rounded-full">
-            {activities.length}
-          </span>
+          <div className="flex items-center gap-2">
+            {canRefresh && onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                aria-label="Refresh Strava runs"
+                title="Refresh runs from Strava"
+                className="bg-white text-foreground border-2 border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs p-1.5 rounded-lg transition-all cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 stroke-[3] ${refreshing ? "animate-spin" : ""}`} />
+              </button>
+            )}
+            <span className="text-sm font-black bg-white text-foreground border-2 border-foreground shadow-brutal-sm px-3 py-1 rounded-full">
+              {activities.length}
+            </span>
+          </div>
         </div>
 
         <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">

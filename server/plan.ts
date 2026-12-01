@@ -1,13 +1,22 @@
 import { format } from "date-fns";
 import {
+  isStructuredPlan,
   RACE_LENGTHS,
   type GoalInput,
   type ManualFitness,
   type PlanInput,
   type RunSummary,
+  type StructuredPlan,
 } from "../shared/types.ts";
 
-export { RACE_LENGTHS, type GoalInput, type ManualFitness, type PlanInput, type RunSummary };
+export {
+  RACE_LENGTHS,
+  type GoalInput,
+  type ManualFitness,
+  type PlanInput,
+  type RunSummary,
+  type StructuredPlan,
+};
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
@@ -20,11 +29,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const cleanString = (value: unknown, maxLength: number): string =>
   typeof value === "string" ? value.replace(/[\r\n]+/g, " ").trim().slice(0, maxLength) : "";
 
-export function parseGoalInput(body: unknown): { value?: GoalInput; error?: string } {
+export function parseGoalInput(
+  body: unknown,
+  todayIso = format(new Date(), "yyyy-MM-dd"),
+): { value?: GoalInput; error?: string } {
   const data = isRecord(body) ? body : {};
   const raceDate = cleanString(data.raceDate, 10);
   if (!DATE_RE.test(raceDate) || Number.isNaN(Date.parse(raceDate))) {
     return { error: "Invalid race date" };
+  }
+  if (raceDate < todayIso) {
+    return { error: "Race date cannot be in the past" };
   }
 
   const raceLength = cleanString(data.raceLength, 40);
@@ -52,8 +67,11 @@ export function parseGoalInput(body: unknown): { value?: GoalInput; error?: stri
   };
 }
 
-export function parsePlanInput(body: unknown): { value?: PlanInput; error?: string } {
-  const goal = parseGoalInput(body);
+export function parsePlanInput(
+  body: unknown,
+  todayIso = format(new Date(), "yyyy-MM-dd"),
+): { value?: PlanInput; error?: string } {
+  const goal = parseGoalInput(body, todayIso);
   if (!goal.value) return { error: goal.error };
 
   const data = isRecord(body) ? body : {};
@@ -62,6 +80,20 @@ export function parsePlanInput(body: unknown): { value?: PlanInput; error?: stri
     return { error: "Invalid time goal (expected MM:SS or HH:MM:SS)" };
   }
   return { value: { ...goal.value, timeGoal } };
+}
+
+/** Parses and validates a JSON string produced by Gemini into a StructuredPlan. */
+export function parseStructuredPlan(raw: string): StructuredPlan | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "");
+  try {
+    const parsed: unknown = JSON.parse(cleaned);
+    return isStructuredPlan(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 // --- Prompt helpers ---
@@ -125,8 +157,7 @@ ${zonesSummary ? `Here are their training zones from Strava (in JSON format, pac
 Please use this self-reported data to estimate their current fitness and baseline pace.`;
   }
 
-  return `
-You are an expert running coach for beginners. Your name is PaceBuddy.
+  return `You are an expert running coach for beginners. Your name is PaceBuddy.
 Today's date is: ${today()}.
 
 The user wants a personalized running plan based on the following specific goal parameters:
@@ -138,31 +169,18 @@ The user wants a personalized running plan based on the following specific goal 
 
 ${fitnessContext}
 
-Based on their recent activity level (or self-reported fitness), their goal, and their training zones (if available), create a realistic, safe, and motivating training plan.
+Based on their recent activity level (or self-reported fitness), their goal, and their training zones (if available), create a realistic, safe, and motivating training plan returned as JSON.
 
-CRITICAL REQUIREMENTS FOR THE PLAN:
-Format the plan clearly using Markdown, strictly divided into the following three sections:
-
-# Overview
-A very concise, punchy analysis (max 3 sentences) of their current fitness and the primary strategy to achieve their goal. No fluff, straight to the point.
-
-# Plan
-A week-by-week calendar planning from today until the Race Date (${raceDate}). 
-- EXACTLY ${sessionsPerWeek} running sessions per week. Do not schedule more or fewer runs than this.
-- Use these specific training session types: Easy runs, Long runs, Interval runs, and Tempo runs.
-- You MUST specify the target pace for Interval runs and Tempo runs (use their Strava pace zones or GAP if available, otherwise estimate based on their time goal and current fitness).
-- DO NOT USE MARKDOWN TABLES. Use a clear, nested bulleted list format. Example:
-   ### Week 1 (Date)
-   - **Session 1 (Easy):** 30m @ 8:00/km
-   - **Session 2 (Interval):** 6x400m @ 4:50/km (90s rest)
-   - **Session 3 (Long):** 6km @ 8:15/km
-
-# Tips
-Concise, actionable tips for injury prevention and recovery tailored to their specific goal. 
-- You MUST provide these as a simple bulleted list.
-- Each tip MUST be exactly one concise sentence.
-- Provide between 5 and 8 tips.
-`;
+CRITICAL REQUIREMENTS:
+1. "overview": A very concise, punchy analysis (max 3 sentences) of their current fitness and the primary strategy to achieve their goal. No fluff.
+2. "weeks": Week-by-week calendar from today until the Race Date (${raceDate}).
+   - Each week MUST contain EXACTLY ${sessionsPerWeek} running sessions. Do not schedule more or fewer runs.
+   - Each session "type" MUST be one of: "Easy", "Long", "Interval", "Tempo".
+   - Each session "day" should be a short label like "Session 1", "Session 2", or a weekday.
+   - Each session "summary" MUST be concise and include target pace for Interval and Tempo runs (e.g. "30m @ 6:30/km", "6x400m @ 4:50/km (90s rest)", "8km @ 6:45/km"). Use their Strava pace zones or GAP if available, otherwise estimate from their time goal and fitness.
+   - Optional "notes": short coaching cue if helpful.
+   - Optional "focus": short theme for the week (e.g. "Aerobic Base", "Speed Build", "Race Week Taper").
+3. "tips": Between 5 and 8 concise, actionable injury-prevention and recovery tips tailored to their goal. Each tip MUST be exactly one concise sentence.`;
 }
 
 export function buildSuggestTimePrompt(input: GoalInput, runs: RunSummary[]): string {

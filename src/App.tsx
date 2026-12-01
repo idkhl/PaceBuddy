@@ -1,8 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CalendarDays, Loader2, LogOut } from "lucide-react";
-import type { ManualFitness } from "../shared/types.ts";
-import { api, getErrorMessage } from "./api/client.ts";
+import { api, getErrorMessage, type PlanStreamProgress } from "./api/client.ts";
 import { GoalForm } from "./components/GoalForm.tsx";
 import { Header } from "./components/Header.tsx";
 import { LoginScreen } from "./components/LoginScreen.tsx";
@@ -11,44 +10,48 @@ import { PlanView } from "./components/PlanView.tsx";
 import { RecentRuns } from "./components/RecentRuns.tsx";
 import { TipsCarousel } from "./components/TipsCarousel.tsx";
 import { BrutalButton } from "./components/ui/BrutalButton.tsx";
-import { useAuth } from "./hooks/useAuth.ts";
+import { useAppState } from "./context/AppStateContext.ts";
 import { useTheme } from "./hooks/useTheme.ts";
-import { parsePlanSections } from "./lib/planParser.ts";
+import { useToast } from "./hooks/useToast.ts";
 
 export default function App() {
   const { isDarkMode, toggleTheme } = useTheme();
+  const toast = useToast();
   const {
     isAuthenticated,
     isGuest,
     activities,
     loading,
+    refreshingActivities,
     connectStrava,
     logout,
+    refreshActivities,
     enterGuestMode,
     exitGuestMode,
-  } = useAuth();
+    raceDate,
+    setRaceDate,
+    raceLength,
+    setRaceLength,
+    timeGoal,
+    setTimeGoal,
+    sessionsPerWeek,
+    setSessionsPerWeek,
+    manualFitness,
+    setManualFitness,
+    plan,
+    setPlan,
+    isGoalExpanded,
+    setIsGoalExpanded,
+    isOverviewExpanded,
+    setIsOverviewExpanded,
+    currentTipIndex,
+    setCurrentTipIndex,
+  } = useAppState();
 
-  // Goal & manual fitness state
-  const [raceDate, setRaceDate] = useState("");
-  const [raceLength, setRaceLength] = useState("5k");
-  const [timeGoal, setTimeGoal] = useState("");
-  const [sessionsPerWeek, setSessionsPerWeek] = useState(3);
-  const [manualFitness, setManualFitness] = useState<ManualFitness>({
-    frequency: "0 times a week (Starting from scratch)",
-    distance: "",
-    time: "",
-  });
-
-  // Plan & UI state
-  const [plan, setPlan] = useState("");
   const [generatingPlan, setGeneratingPlan] = useState(false);
+  const [streamProgress, setStreamProgress] = useState<PlanStreamProgress | null>(null);
   const [suggestingTime, setSuggestingTime] = useState(false);
   const [savingPlan, setSavingPlan] = useState(false);
-  const [isGoalExpanded, setIsGoalExpanded] = useState(true);
-  const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
-  const [currentTipIndex, setCurrentTipIndex] = useState(0);
-
-  const parsedPlan = useMemo(() => parsePlanSections(plan), [plan]);
 
   const handleExit = async () => {
     if (isAuthenticated) {
@@ -56,7 +59,6 @@ export default function App() {
     } else {
       exitGuestMode();
     }
-    setPlan("");
   };
 
   const handleSavePlan = async () => {
@@ -64,10 +66,10 @@ export default function App() {
     setSavingPlan(true);
     try {
       const title = `${raceLength} Plan - Goal: ${timeGoal}`;
-      await api.savePlan(title, plan);
-      alert("Plan saved successfully!");
+      await api.savePlan(title, JSON.stringify(plan));
+      toast.success("Plan saved to your library!");
     } catch (err: unknown) {
-      alert(getErrorMessage(err, "Could not save plan"));
+      toast.error(getErrorMessage(err, "Could not save plan."));
     } finally {
       setSavingPlan(false);
     }
@@ -75,35 +77,41 @@ export default function App() {
 
   const handleGeneratePlan = async () => {
     if (!raceDate || !timeGoal.trim()) {
-      alert("Please fill in all goal fields first.");
+      toast.error("Please fill in all goal fields first.");
       return;
     }
 
     setGeneratingPlan(true);
+    setStreamProgress(null);
     try {
-      const { plan: nextPlan } = await api.generatePlan({
-        raceDate,
-        raceLength,
-        timeGoal,
-        sessionsPerWeek,
-        manualFitness,
-      });
+      const nextPlan = await api.generatePlan(
+        {
+          raceDate,
+          raceLength,
+          timeGoal,
+          sessionsPerWeek,
+          manualFitness,
+        },
+        (progress) => setStreamProgress(progress),
+      );
       setPlan(nextPlan);
       setIsGoalExpanded(false);
       setIsOverviewExpanded(true);
       setCurrentTipIndex(0);
+      toast.success(`Your ${nextPlan.weeks.length}-week plan is ready!`);
     } catch (err: unknown) {
       console.error("Error generating plan:", err);
-      alert(`Failed to generate plan: ${getErrorMessage(err, "Unknown error")}. Please try again.`);
+      toast.error(`Failed to generate plan: ${getErrorMessage(err, "Unknown error")}`);
     } finally {
       setGeneratingPlan(false);
+      setStreamProgress(null);
     }
   };
 
   const handleSuggestTime = async () => {
     if (!raceDate || !raceLength || !sessionsPerWeek) {
-      alert(
-        "Please fill in the Race Date, Race Length, and Sessions Per Week to get a customized time suggestion.",
+      toast.error(
+        "Please fill in the Race Date, Race Length, and Sessions Per Week first.",
       );
       return;
     }
@@ -117,9 +125,10 @@ export default function App() {
         manualFitness,
       });
       setTimeGoal(time);
+      toast.success(`Suggested goal time: ${time}`);
     } catch (err: unknown) {
       console.error("Failed to suggest time", err);
-      alert("Failed to suggest a time. Please enter one manually or try again.");
+      toast.error(getErrorMessage(err, "Failed to suggest a time. Please enter one manually."));
     } finally {
       setSuggestingTime(false);
     }
@@ -166,7 +175,7 @@ export default function App() {
         <div className="lg:col-span-5 space-y-8">
           <GoalForm
             expanded={isGoalExpanded}
-            onToggleExpanded={() => setIsGoalExpanded((prev) => !prev)}
+            onToggleExpanded={() => setIsGoalExpanded(!isGoalExpanded)}
             raceDate={raceDate}
             onRaceDateChange={setRaceDate}
             raceLength={raceLength}
@@ -181,17 +190,17 @@ export default function App() {
             onGeneratePlan={handleGeneratePlan}
           />
 
-          {plan && parsedPlan.overview && (
+          {plan && plan.overview && (
             <OverviewCard
-              overview={parsedPlan.overview}
+              overview={plan.overview}
               expanded={isOverviewExpanded}
-              onToggleExpanded={() => setIsOverviewExpanded((prev) => !prev)}
+              onToggleExpanded={() => setIsOverviewExpanded(!isOverviewExpanded)}
             />
           )}
 
           {plan && (
             <TipsCarousel
-              tips={parsedPlan.tipsArray}
+              tips={plan.tips}
               currentIndex={currentTipIndex}
               onIndexChange={setCurrentTipIndex}
             />
@@ -201,12 +210,17 @@ export default function App() {
             activities={activities}
             manualFitness={manualFitness}
             onManualFitnessChange={setManualFitness}
+            canRefresh={Boolean(isAuthenticated)}
+            refreshing={refreshingActivities}
+            onRefresh={refreshActivities}
           />
         </div>
 
         <div className="lg:col-span-7">
           <PlanView
-            planContent={plan ? parsedPlan.weekly || plan : ""}
+            plan={plan}
+            generating={generatingPlan}
+            progress={streamProgress}
             canSave={Boolean(isAuthenticated)}
             saving={savingPlan}
             onSave={handleSavePlan}

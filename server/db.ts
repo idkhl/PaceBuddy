@@ -1,5 +1,7 @@
 import Database from "better-sqlite3";
-import type { RunSummary } from "./plan.ts";
+import type { RunSummary, StoredPlan } from "../shared/types.ts";
+
+export type { StoredPlan };
 
 export interface Session {
   access_token: string;
@@ -9,13 +11,6 @@ export interface Session {
   // Last activities fetched from Strava, reused to build the Gemini prompts.
   runs?: RunSummary[];
   zones?: unknown;
-}
-
-export interface StoredPlan {
-  id: number;
-  title: string;
-  plan_text: string;
-  created_at: string;
 }
 
 interface SessionRow {

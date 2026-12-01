@@ -23,6 +23,7 @@
     "noEmit": true
   },
   "include": [
+    "shared",
     "src",
     "server",
     "server.ts",

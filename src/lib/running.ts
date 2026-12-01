@@ -1,3 +1,5 @@
+import { RACE_DISTANCES } from "../../shared/types.ts";
+
 export interface RiegelPrediction {
   estimatedTimeSecs: number;
   estimatedPaceSecs: number;
@@ -68,8 +70,5 @@ export function formatTimeGoalInput(raw: string): string {
 }
 
 export function distanceKmToRaceLength(km: number): string {
-  if (km === 10) return "10k";
-  if (km === 21.0975) return "Half Marathon (Semi)";
-  if (km === 42.195) return "Marathon";
-  return "5k";
+  return RACE_DISTANCES.find((d) => d.km === km)?.label ?? RACE_DISTANCES[0].label;
 }

@@ -1,39 +1,13 @@
 import { format } from "date-fns";
+import {
+  RACE_LENGTHS,
+  type GoalInput,
+  type ManualFitness,
+  type PlanInput,
+  type RunSummary,
+} from "../shared/types.ts";
 
-// --- Shared types (mirror of what /api/strava/activities returns) ---
-
-export interface RunSummary {
-  id: number;
-  name: string;
-  distance: number; // meters
-  moving_time: number; // seconds
-  start_date: string;
-  average_speed: number; // m/s
-  total_elevation_gain: number;
-  average_heartrate?: number;
-  max_heartrate?: number;
-  average_grade_adjusted_pace?: number; // m/s
-  best_efforts?: { name: string; moving_time: number; distance: number }[];
-}
-
-export interface ManualFitness {
-  frequency: string;
-  distance: string;
-  time: string;
-}
-
-export interface GoalInput {
-  raceDate: string;
-  raceLength: string;
-  sessionsPerWeek: number;
-  manualFitness: ManualFitness;
-}
-
-export interface PlanInput extends GoalInput {
-  timeGoal: string;
-}
-
-export const RACE_LENGTHS = ["5k", "10k", "Half Marathon (Semi)", "Marathon"] as const;
+export { RACE_LENGTHS, type GoalInput, type ManualFitness, type PlanInput, type RunSummary };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;

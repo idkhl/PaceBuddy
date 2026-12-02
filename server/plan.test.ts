@@ -127,9 +127,40 @@ describe("parseStructuredPlan", () => {
     );
   });
 
-  it("returns null for malformed JSON or empty weeks", () => {
+  it("returns null for malformed JSON, empty weeks, or invalid optional fields", () => {
     expect(parseStructuredPlan("not json")).toBeNull();
     expect(parseStructuredPlan(JSON.stringify({ overview: "hi", weeks: [], tips: [] }))).toBeNull();
+    expect(
+      parseStructuredPlan(
+        JSON.stringify({
+          overview: "hi",
+          weeks: [
+            {
+              weekNumber: 1,
+              label: "Week 1",
+              focus: { bad: true },
+              sessions: [{ day: "Mon", type: "Easy", summary: "5km" }],
+            },
+          ],
+          tips: [],
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      parseStructuredPlan(
+        JSON.stringify({
+          overview: "hi",
+          weeks: [
+            {
+              weekNumber: 1,
+              label: "Week 1",
+              sessions: [{ day: "Mon", type: "Easy", summary: "5km", notes: 123 }],
+            },
+          ],
+          tips: [],
+        }),
+      ),
+    ).toBeNull();
   });
 });
 

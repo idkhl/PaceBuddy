@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import { MAX_SAVED_PLANS_PER_ATHLETE } from "../config.ts";
 import {
   describeError,
   rateLimit,
@@ -12,6 +13,7 @@ import {
   buildSuggestTimePrompt,
   parseGoalInput,
   parsePlanInput,
+  parseStructuredPlan,
   TIME_RE,
 } from "../plan.ts";
 import { generateStructuredPlan, generateText } from "../services/gemini.ts";
@@ -29,7 +31,8 @@ function writeSseEvent(res: Response, event: string, data: unknown) {
 export function createPlansRouter(store: Store) {
   const router = Router();
   const auth = requireAuth(store);
-  const aiRateLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 30 });
+  const aiRateLimit = rateLimit({ store, windowMs: 15 * 60 * 1000, max: 20 });
+  const plansWriteRateLimit = rateLimit({ store, windowMs: 15 * 60 * 1000, max: 60 });
 
   router.get("/api/plans", auth, (req, res) => {
     const { session } = req as AuthenticatedRequest;
@@ -41,7 +44,7 @@ export function createPlansRouter(store: Store) {
     }
   });
 
-  router.post("/api/plans", auth, (req, res) => {
+  router.post("/api/plans", auth, plansWriteRateLimit, (req, res) => {
     const { session } = req as AuthenticatedRequest;
     const { title, plan_text } = req.body ?? {};
     if (
@@ -56,8 +59,18 @@ export function createPlansRouter(store: Store) {
       return res.status(400).json({ error: "Plan is too large" });
     }
 
+    const parsedPlan = parseStructuredPlan(plan_text);
+    if (!parsedPlan) {
+      return res.status(400).json({ error: "Invalid plan format" });
+    }
+
     try {
-      const id = store.plans.create(session.athlete_id, title.trim(), plan_text);
+      if (store.plans.countByAthlete(session.athlete_id) >= MAX_SAVED_PLANS_PER_ATHLETE) {
+        return res.status(400).json({
+          error: `You can save up to ${MAX_SAVED_PLANS_PER_ATHLETE} plans. Delete an older plan first.`,
+        });
+      }
+      const id = store.plans.create(session.athlete_id, title.trim(), JSON.stringify(parsedPlan));
       res.json({ id, success: true });
     } catch (err) {
       console.error("Failed to save plan:", describeError(err));
@@ -65,7 +78,7 @@ export function createPlansRouter(store: Store) {
     }
   });
 
-  router.patch("/api/plans/:id", auth, (req, res) => {
+  router.patch("/api/plans/:id", auth, plansWriteRateLimit, (req, res) => {
     const { session } = req as AuthenticatedRequest;
     const id = parsePlanId(req.params.id);
     if (!id) return res.status(400).json({ error: "Invalid plan id" });
@@ -86,7 +99,7 @@ export function createPlansRouter(store: Store) {
     }
   });
 
-  router.delete("/api/plans/:id", auth, (req, res) => {
+  router.delete("/api/plans/:id", auth, plansWriteRateLimit, (req, res) => {
     const { session } = req as AuthenticatedRequest;
     const id = parsePlanId(req.params.id);
     if (!id) return res.status(400).json({ error: "Invalid plan id" });

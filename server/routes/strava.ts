@@ -2,6 +2,7 @@ import { Router } from "express";
 import { STRAVA_CACHE_TTL_MS } from "../config.ts";
 import {
   describeError,
+  rateLimit,
   requireAuth,
   type AuthenticatedRequest,
   type Store,
@@ -11,8 +12,15 @@ import { ensureFreshToken, fetchAthleteActivitiesAndZones } from "../services/st
 export function createStravaRouter(store: Store) {
   const router = Router();
   const auth = requireAuth(store);
+  // Each forced refresh makes up to 7 Strava API calls; cap to protect the global 100 req / 15 min quota.
+  const refreshRateLimit = rateLimit({
+    store,
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    skip: (req) => req.query.refresh !== "true",
+  });
 
-  router.get("/api/strava/activities", auth, async (req, res) => {
+  router.get("/api/strava/activities", auth, refreshRateLimit, async (req, res) => {
     const { sessionId, session: existing } = req as AuthenticatedRequest;
     const forceRefresh = req.query.refresh === "true";
 

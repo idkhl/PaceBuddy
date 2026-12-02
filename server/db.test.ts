@@ -117,8 +117,11 @@ describe("SQLite database (sessions & plans)", () => {
   it("scopes saved plans, rename, and delete to each athlete", () => {
     const store = createDatabase(":memory:");
     try {
-      const id1 = Number(store.plans.create("athlete-1", "5k Plan", "# Plan A"));
-      const id2 = Number(store.plans.create("athlete-2", "Marathon Plan", "# Plan B"));
+      const id1 = store.plans.create("athlete-1", "5k Plan", "# Plan A");
+      const id2 = store.plans.create("athlete-2", "Marathon Plan", "# Plan B");
+      expect(typeof id1).toBe("number");
+      expect(store.plans.countByAthlete("athlete-1")).toBe(1);
+      expect(store.plans.countByAthlete("athlete-2")).toBe(1);
 
       // Athlete 2 cannot rename or delete Athlete 1's plan
       expect(store.plans.rename(id1, "athlete-2", "Hacked")).toBe(false);

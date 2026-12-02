@@ -90,6 +90,7 @@ export function isStructuredPlan(value: unknown): value is StructuredPlan {
     if (typeof w !== "object" || w === null) return false;
     const week = w as Record<string, unknown>;
     if (typeof week.weekNumber !== "number" || typeof week.label !== "string") return false;
+    if (week.focus !== undefined && typeof week.focus !== "string") return false;
     if (!Array.isArray(week.sessions)) return false;
     return week.sessions.every((s) => {
       if (typeof s !== "object" || s === null) return false;
@@ -97,11 +98,26 @@ export function isStructuredPlan(value: unknown): value is StructuredPlan {
       return (
         typeof sess.day === "string" &&
         typeof sess.type === "string" &&
-        typeof sess.summary === "string"
+        typeof sess.summary === "string" &&
+        (sess.notes === undefined || typeof sess.notes === "string")
       );
     });
   });
 
   const validTips = obj.tips.every((t) => typeof t === "string");
   return validWeeks && validTips;
+}
+
+/** Parses and validates a JSON string (optionally wrapped in markdown fences) into a StructuredPlan. */
+export function parseStructuredPlan(raw: string): StructuredPlan | null {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "");
+  try {
+    const parsed: unknown = JSON.parse(cleaned);
+    return isStructuredPlan(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }

@@ -39,19 +39,93 @@ export function requireAuth(store: Store) {
   };
 }
 
-/** Very small fixed-window rate limiter (per session or IP), used to protect the Gemini endpoints. */
-export function rateLimit({ windowMs, max }: { windowMs: number; max: number }) {
-  const hits = new Map<string, { count: number; resetAt: number }>();
-  setInterval(() => {
-    const now = Date.now();
-    for (const [key, entry] of hits) if (entry.resetAt <= now) hits.delete(key);
-  }, windowMs).unref();
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+export const CSRF_HEADER = "x-requested-with";
+export const CSRF_HEADER_VALUE = "PaceBuddy";
+
+/**
+ * Protects state-changing API routes against CSRF (critical when IFRAME_MODE=true uses SameSite=None):
+ * - Requires the custom `X-Requested-With: PaceBuddy` header (cannot be set cross-origin without CORS).
+ * - If an `Origin` header is present, verifies it matches the request's host or configured APP_URL.
+ */
+export function csrfProtection(allowedOrigins: readonly string[] = []) {
+  const allowed = new Set(allowedOrigins.map((o) => o.replace(/\/+$/, "")));
 
   return (req: Request, res: Response, next: NextFunction) => {
-    const key = req.cookies?.[SESSION_COOKIE] || req.ip || "unknown";
+    if (SAFE_METHODS.has(req.method)) return next();
+
+    if (req.get(CSRF_HEADER) !== CSRF_HEADER_VALUE) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+
+    const origin = req.get("origin");
+    if (origin) {
+      const host = req.get("host");
+      const expectedOrigin = host ? `${req.protocol}://${host}` : null;
+      if (origin !== expectedOrigin && !allowed.has(origin)) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+    }
+
+    next();
+  };
+}
+
+export interface RateLimitOptions {
+  windowMs: number;
+  max: number;
+  store?: Store;
+  maxKeys?: number;
+  skip?: (req: Request) => boolean;
+}
+
+function getRateLimitKey(req: Request, store?: Store): string {
+  const authReq = req as Partial<AuthenticatedRequest>;
+  if (authReq.session?.athlete_id) {
+    return `athlete:${authReq.session.athlete_id}`;
+  }
+  if (store) {
+    const { session } = readSession(store, req);
+    if (session?.athlete_id) {
+      return `athlete:${session.athlete_id}`;
+    }
+  }
+  return `ip:${req.ip || "unknown"}`;
+}
+
+/**
+ * Fixed-window rate limiter keyed by validated athlete_id (never raw cookies) or client IP,
+ * with a bounded Map to prevent memory exhaustion.
+ */
+export function rateLimit({
+  windowMs,
+  max,
+  store,
+  maxKeys = 10_000,
+  skip,
+}: RateLimitOptions) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  const prune = (now: number) => {
+    for (const [key, entry] of hits) {
+      if (entry.resetAt <= now) hits.delete(key);
+    }
+  };
+  setInterval(() => prune(Date.now()), windowMs).unref();
+
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (skip?.(req)) return next();
+
+    const key = getRateLimitKey(req, store);
     const now = Date.now();
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {
+      if (hits.size >= maxKeys) {
+        prune(now);
+        if (hits.size >= maxKeys) {
+          const oldestKey = hits.keys().next().value;
+          if (oldestKey !== undefined) hits.delete(oldestKey);
+        }
+      }
       entry = { count: 0, resetAt: now + windowMs };
       hits.set(key, entry);
     }

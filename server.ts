@@ -5,20 +5,28 @@ import helmet from "helmet";
 import path from "path";
 import {
   DB_PATH,
+  IFRAME_ANCESTORS,
   IFRAME_MODE,
   IS_PRODUCTION,
   PORT,
   SESSION_SECRET,
 } from "./server/config.ts";
 import { createDatabase } from "./server/db.ts";
-import { errorHandler } from "./server/middleware.ts";
+import { csrfProtection, errorHandler } from "./server/middleware.ts";
 import { createAuthRouter } from "./server/routes/auth.ts";
 import { createPlansRouter } from "./server/routes/plans.ts";
 import { createStravaRouter } from "./server/routes/strava.ts";
 
-if (IS_PRODUCTION && !SESSION_SECRET) {
+if (IS_PRODUCTION && !SESSION_SECRET?.trim()) {
+  console.error(
+    "FATAL: SESSION_SECRET must be set in production so Strava OAuth tokens are encrypted at rest.",
+  );
+  process.exit(1);
+}
+
+if (IFRAME_MODE && IFRAME_ANCESTORS.length === 0) {
   console.warn(
-    "WARNING: SESSION_SECRET is not set. Strava OAuth tokens are stored unencrypted in SQLite.",
+    "WARNING: IFRAME_MODE=true without IFRAME_ANCESTORS; restricting frame-ancestors to 'self'.",
   );
 }
 
@@ -33,11 +41,21 @@ async function startServer() {
   // Behind the hosting proxy (Cloud Run...), use X-Forwarded-For to get the real client IP.
   if (IS_PRODUCTION) app.set("trust proxy", 1);
 
+  const allowIframeEmbedding = IFRAME_MODE && IFRAME_ANCESTORS.length > 0;
+  const allowedOrigins: string[] = [];
+  if (process.env.APP_URL) {
+    try {
+      allowedOrigins.push(new URL(process.env.APP_URL).origin);
+    } catch {
+      console.warn("WARNING: APP_URL is not a valid URL:", process.env.APP_URL);
+    }
+  }
+
   // Security headers; keep same-origin-allow-popups so Strava's OAuth popup can postMessage back.
   app.use(
     helmet({
       crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
-      frameguard: IFRAME_MODE ? false : { action: "sameorigin" },
+      frameguard: allowIframeEmbedding ? false : { action: "sameorigin" },
       contentSecurityPolicy: IS_PRODUCTION
         ? {
             directives: {
@@ -47,7 +65,7 @@ async function startServer() {
               imgSrc: ["'self'", "data:"],
               fontSrc: ["'self'", "data:"],
               connectSrc: ["'self'"],
-              frameAncestors: IFRAME_MODE ? ["*"] : ["'self'"],
+              frameAncestors: allowIframeEmbedding ? ["'self'", ...IFRAME_ANCESTORS] : ["'self'"],
             },
           }
         : false,
@@ -56,6 +74,7 @@ async function startServer() {
 
   app.use(express.json({ limit: "100kb" }));
   app.use(cookieParser());
+  app.use("/api", csrfProtection(allowedOrigins));
 
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok" });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { StoredPlan } from "../shared/types.ts";
+import { parseStructuredPlan, type StoredPlan } from "../shared/types.ts";
 import { api, getErrorMessage } from "./api/client.ts";
 import { Footer } from "./components/Footer.tsx";
 import { Header } from "./components/Header.tsx";
@@ -20,9 +20,6 @@ import { BrutalButton } from "./components/ui/BrutalButton.tsx";
 import { useAppState } from "./context/AppStateContext.ts";
 import { useTheme } from "./hooks/useTheme.ts";
 import { useToast } from "./hooks/useToast.ts";
-import { parseStoredPlan } from "./lib/planParser.ts";
-
-const LegacyMarkdownPlan = lazy(() => import("./components/LegacyMarkdownPlan.tsx"));
 
 /** SQLite stores CURRENT_TIMESTAMP in UTC without a timezone suffix ("YYYY-MM-DD HH:MM:SS"). */
 function formatPlanDate(createdAt: string): string {
@@ -73,8 +70,8 @@ export default function SavedPlans() {
     };
   }, [authLoading, isAuthenticated]);
 
-  const resolvedSelected = useMemo(
-    () => (selectedPlan ? parseStoredPlan(selectedPlan.plan_text) : null),
+  const parsedSelected = useMemo(
+    () => (selectedPlan ? parseStructuredPlan(selectedPlan.plan_text) : null),
     [selectedPlan],
   );
 
@@ -316,36 +313,36 @@ export default function SavedPlans() {
             </div>
 
             <div className="lg:col-span-8">
-              {selectedPlan && resolvedSelected ? (
+              {selectedPlan ? (
                 <div className="bg-surface rounded-3xl border-4 border-foreground shadow-brutal-xl p-6 lg:p-10 space-y-6">
                   <h2 className="font-display font-black text-2xl pb-4 border-b-4 border-foreground/10">
                     {selectedPlan.title}
                   </h2>
 
-                  {resolvedSelected.kind === "structured" ? (
+                  {parsedSelected ? (
                     <div className="space-y-6">
-                      {resolvedSelected.data.overview && (
+                      {parsedSelected.overview && (
                         <div className="bg-secondary/60 rounded-2xl border-2 border-foreground p-5">
                           <div className="flex items-center gap-2 font-display font-black text-base uppercase tracking-wider mb-2">
                             <Info className="w-5 h-5 stroke-[2.5]" />
                             Overview
                           </div>
                           <p className="text-sm font-medium text-foreground/90 leading-relaxed">
-                            {resolvedSelected.data.overview}
+                            {parsedSelected.overview}
                           </p>
                         </div>
                       )}
 
-                      <StructuredPlanView weeks={resolvedSelected.data.weeks} />
+                      <StructuredPlanView weeks={parsedSelected.weeks} />
 
-                      {resolvedSelected.data.tips.length > 0 && (
+                      {parsedSelected.tips.length > 0 && (
                         <div className="bg-bg rounded-2xl border-2 border-foreground p-5">
                           <div className="flex items-center gap-2 font-display font-black text-base uppercase tracking-wider mb-3">
                             <PersonStanding className="w-5 h-5 stroke-[2.5]" />
                             Buddy&apos;s Tips
                           </div>
                           <ul className="space-y-2 text-sm font-medium text-foreground/85 list-disc pl-5">
-                            {resolvedSelected.data.tips.map((tip, i) => (
+                            {parsedSelected.tips.map((tip, i) => (
                               <li key={i}>{tip}</li>
                             ))}
                           </ul>
@@ -353,15 +350,9 @@ export default function SavedPlans() {
                       )}
                     </div>
                   ) : (
-                    <Suspense
-                      fallback={
-                        <div className="flex justify-center py-8">
-                          <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                        </div>
-                      }
-                    >
-                      <LegacyMarkdownPlan content={resolvedSelected.raw} />
-                    </Suspense>
+                    <p className="text-sm font-bold text-foreground/60 py-8 text-center">
+                      This saved plan has an unsupported or corrupted format.
+                    </p>
                   )}
                 </div>
               ) : (

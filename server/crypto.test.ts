@@ -18,13 +18,18 @@ describe("createSecretCipher", () => {
     expect(cipher.decrypt(encrypted2)).toBe("strava-access-token");
   });
 
-  it("fails closed (returns null) when decrypting with a wrong key or tampered payload", () => {
+  it("fails closed (returns null) when decrypting with a wrong key, tampered payload, or truncated GCM tag", () => {
     const c1 = createSecretCipher("key-one");
     const c2 = createSecretCipher("key-two");
     const encrypted = c1.encrypt("my-refresh-token");
 
     expect(c2.decrypt(encrypted)).toBeNull();
     expect(c1.decrypt(`${encrypted}tampered`)).toBeNull();
+
+    // Truncate the 16-byte GCM auth tag down to 4 bytes (must be rejected)
+    const [ivB64, tagB64, dataB64] = encrypted.slice("enc:v1:".length).split(".");
+    const shortTagB64 = Buffer.from(tagB64, "base64url").subarray(0, 4).toString("base64url");
+    expect(c1.decrypt(`enc:v1:${ivB64}.${shortTagB64}.${dataB64}`)).toBeNull();
   });
 
   it("still reads legacy plaintext tokens when encryption is enabled later", () => {

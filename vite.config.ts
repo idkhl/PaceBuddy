@@ -18,9 +18,6 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (!id.includes("node_modules")) return;
-            if (id.includes("react-markdown") || id.includes("remark") || id.includes("unified") || id.includes("mdast") || id.includes("micromark")) {
-              return "vendor-markdown";
-            }
             if (id.includes("motion") || id.includes("framer-motion")) {
               return "vendor-motion";
             }

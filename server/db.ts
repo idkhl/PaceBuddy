@@ -107,6 +107,9 @@ export function createDatabase(dbPath: string, options?: { secret?: string }) {
   const selectPlans = db.prepare<[string], StoredPlan>(
     `SELECT id, title, plan_text, created_at FROM plans WHERE athlete_id = ? ORDER BY created_at DESC, id DESC`,
   );
+  const countPlans = db.prepare<[string], { count: number }>(
+    `SELECT COUNT(*) AS count FROM plans WHERE athlete_id = ?`,
+  );
   const insertPlan = db.prepare(
     `INSERT INTO plans (athlete_id, title, plan_text) VALUES (?, ?, ?)`,
   );
@@ -193,8 +196,12 @@ export function createDatabase(dbPath: string, options?: { secret?: string }) {
       return selectPlans.all(athleteId);
     },
 
-    create(athleteId: string, title: string, planText: string): number | bigint {
-      return insertPlan.run(athleteId, title, planText).lastInsertRowid;
+    countByAthlete(athleteId: string): number {
+      return countPlans.get(athleteId)?.count ?? 0;
+    },
+
+    create(athleteId: string, title: string, planText: string): number {
+      return Number(insertPlan.run(athleteId, title, planText).lastInsertRowid);
     },
 
     delete(id: number, athleteId: string): boolean {

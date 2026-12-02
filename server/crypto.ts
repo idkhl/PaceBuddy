@@ -3,6 +3,7 @@ import crypto from "crypto";
 const PREFIX = "enc:v1:";
 const ALGORITHM = "aes-256-gcm";
 const IV_BYTES = 12;
+const AUTH_TAG_BYTES = 16;
 
 export interface SecretCipher {
   readonly enabled: boolean;
@@ -45,7 +46,10 @@ export function createSecretCipher(secret?: string): SecretCipher {
         const iv = Buffer.from(parts[0], "base64url");
         const tag = Buffer.from(parts[1], "base64url");
         const data = Buffer.from(parts[2], "base64url");
-        const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+        if (iv.length !== IV_BYTES || tag.length !== AUTH_TAG_BYTES) return null;
+        const decipher = crypto.createDecipheriv(ALGORITHM, key, iv, {
+          authTagLength: AUTH_TAG_BYTES,
+        });
         decipher.setAuthTag(tag);
         return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
       } catch {

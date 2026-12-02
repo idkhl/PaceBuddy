@@ -48,10 +48,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+const CSRF_HEADERS = { "X-Requested-With": "PaceBuddy" } as const;
+
 function sendJson<T>(method: "POST" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<T> {
   return requestJson<T>(url, {
     method,
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers:
+      body !== undefined
+        ? { ...CSRF_HEADERS, "Content-Type": "application/json" }
+        : { ...CSRF_HEADERS },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 }
@@ -63,6 +68,7 @@ async function generatePlanStream(
   const res = await fetch("/api/plan/generate", {
     method: "POST",
     headers: {
+      ...CSRF_HEADERS,
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },

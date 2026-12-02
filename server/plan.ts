@@ -1,6 +1,6 @@
 import { format } from "date-fns";
 import {
-  isStructuredPlan,
+  parseStructuredPlan,
   RACE_LENGTHS,
   type GoalInput,
   type ManualFitness,
@@ -10,6 +10,7 @@ import {
 } from "../shared/types.ts";
 
 export {
+  parseStructuredPlan,
   RACE_LENGTHS,
   type GoalInput,
   type ManualFitness,
@@ -80,20 +81,6 @@ export function parsePlanInput(
     return { error: "Invalid time goal (expected MM:SS or HH:MM:SS)" };
   }
   return { value: { ...goal.value, timeGoal } };
-}
-
-/** Parses and validates a JSON string produced by Gemini into a StructuredPlan. */
-export function parseStructuredPlan(raw: string): StructuredPlan | null {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "");
-  try {
-    const parsed: unknown = JSON.parse(cleaned);
-    return isStructuredPlan(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 // --- Prompt helpers ---

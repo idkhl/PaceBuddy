@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Loader2, Save, Sparkles, Target } from "lucide-react";
+import { Check, Loader2, Save, Sparkles, Target } from "lucide-react";
 import type { StructuredPlan } from "../../shared/types.ts";
 import type { PlanStreamProgress } from "../api/client.ts";
 import { StructuredPlanView } from "./StructuredPlanView.tsx";
@@ -11,6 +11,7 @@ interface PlanViewProps {
   progress: PlanStreamProgress | null;
   canSave: boolean;
   saving: boolean;
+  saved: boolean;
   onSave: () => void;
 }
 
@@ -20,6 +21,7 @@ export function PlanView({
   progress,
   canSave,
   saving,
+  saved,
   onSave,
 }: PlanViewProps) {
   return (
@@ -61,13 +63,20 @@ export function PlanView({
               </span>
             </h2>
             {canSave && (
-              <BrutalButton variant="primary" size="sm" onClick={onSave} disabled={saving}>
+              <BrutalButton
+                variant={saved ? "secondary" : "primary"}
+                size="sm"
+                onClick={onSave}
+                disabled={saving || saved}
+              >
                 {saving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
+                ) : saved ? (
+                  <Check className="w-4 h-4 stroke-[3]" />
                 ) : (
                   <Save className="w-4 h-4 stroke-[3]" />
                 )}
-                Save Plan
+                {saved ? "Saved" : "Save Plan"}
               </BrutalButton>
             )}
           </div>

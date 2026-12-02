@@ -1,7 +1,6 @@
 import { motion } from "motion/react";
 import { RefreshCw, TrendingUp } from "lucide-react";
-import { format } from "date-fns";
-import type { ManualFitness, RunSummary } from "../../shared/types.ts";
+import { MANUAL_FREQUENCIES, type ManualFitness, type RunSummary } from "../../shared/types.ts";
 import { formatPace } from "../lib/running.ts";
 
 interface RecentRunsProps {
@@ -13,12 +12,15 @@ interface RecentRunsProps {
   onRefresh?: () => void;
 }
 
-const MANUAL_FREQUENCIES = [
-  "0 times a week (Starting from scratch)",
-  "1-2 times a week",
-  "3-4 times a week",
-  "5+ times a week",
-];
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+});
+
+function formatRunDate(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : SHORT_DATE_FORMATTER.format(date);
+}
 
 export function RecentRuns({
   activities,
@@ -62,7 +64,7 @@ export function RecentRuns({
           </div>
         </div>
 
-        <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+        <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
           {activities.length === 0 ? (
             <div className="p-5 bg-white/10 rounded-2xl border-2 border-white/20 space-y-5">
               <p className="text-sm font-medium">
@@ -84,7 +86,7 @@ export function RecentRuns({
                   className="w-full p-3 rounded-xl border-2 border-transparent bg-white/20 text-white font-medium focus:bg-surface focus:text-foreground transition-colors"
                 >
                   {MANUAL_FREQUENCIES.map((freq) => (
-                    <option key={freq} className="text-foreground">
+                    <option key={freq} value={freq} className="bg-surface text-foreground">
                       {freq}
                     </option>
                   ))}
@@ -143,7 +145,7 @@ export function RecentRuns({
                     {activity.name}
                   </div>
                   <div className="text-xs font-bold text-foreground/60 whitespace-nowrap bg-foreground/10 px-2 py-1 rounded-md border border-foreground/20">
-                    {format(new Date(activity.start_date), "MMM d")}
+                    {formatRunDate(activity.start_date)}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm font-medium">
@@ -180,7 +182,7 @@ export function RecentRuns({
                       /km
                     </span>
                   </div>
-                  {activity.average_heartrate && (
+                  {activity.average_heartrate != null && activity.average_heartrate > 0 && (
                     <div className="flex flex-col">
                       <span className="text-[10px] text-foreground/50 font-bold uppercase tracking-wider">
                         HR
@@ -198,6 +200,11 @@ export function RecentRuns({
             ))
           )}
         </div>
+        {activities.length > 10 && (
+          <p className="mt-3 text-center text-xs font-bold text-white/75">
+            Showing 10 most recent of {activities.length} runs
+          </p>
+        )}
       </div>
     </motion.section>
   );

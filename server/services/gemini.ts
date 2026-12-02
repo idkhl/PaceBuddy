@@ -4,9 +4,14 @@ import { GEMINI_MODEL } from "../config.ts";
 import { parseStructuredPlan } from "../plan.ts";
 
 // Gemini client lives on the server only: the API key must never reach the browser.
-const ai = process.env.GEMINI_API_KEY
-  ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
-  : null;
+let cachedAi: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI {
+  if (cachedAi) return cachedAi;
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY not configured");
+  cachedAi = new GoogleGenAI({ apiKey });
+  return cachedAi;
+}
 
 const PLAN_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -51,7 +56,7 @@ export interface PlanStreamProgress {
 }
 
 export async function generateText(prompt: string): Promise<string> {
-  if (!ai) throw new Error("GEMINI_API_KEY not configured");
+  const ai = getAiClient();
   const response = await ai.models.generateContent({ model: GEMINI_MODEL, contents: prompt });
   return response.text?.trim() ?? "";
 }
@@ -60,8 +65,9 @@ export async function generateText(prompt: string): Promise<string> {
 export async function generateStructuredPlan(
   prompt: string,
   onProgress?: (progress: PlanStreamProgress) => void,
+  signal?: AbortSignal,
 ): Promise<StructuredPlan> {
-  if (!ai) throw new Error("GEMINI_API_KEY not configured");
+  const ai = getAiClient();
 
   const stream = await ai.models.generateContentStream({
     model: GEMINI_MODEL,
@@ -69,11 +75,15 @@ export async function generateStructuredPlan(
     config: {
       responseMimeType: "application/json",
       responseSchema: PLAN_RESPONSE_SCHEMA,
+      abortSignal: signal,
     },
   });
 
   let fullText = "";
   for await (const chunk of stream) {
+    if (signal?.aborted) {
+      throw new Error("Plan generation aborted");
+    }
     if (!chunk.text) continue;
     fullText += chunk.text;
     if (onProgress) {

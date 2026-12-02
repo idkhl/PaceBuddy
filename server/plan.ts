@@ -1,5 +1,5 @@
-import { format } from "date-fns";
 import {
+  MANUAL_FREQUENCIES,
   parseStructuredPlan,
   RACE_LENGTHS,
   type GoalInput,
@@ -9,18 +9,55 @@ import {
   type StructuredPlan,
 } from "../shared/types.ts";
 
-export {
-  parseStructuredPlan,
-  RACE_LENGTHS,
-  type GoalInput,
-  type ManualFitness,
-  type PlanInput,
-  type RunSummary,
-  type StructuredPlan,
-};
+export { parseStructuredPlan };
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-export const TIME_RE = /^\d{1,2}:\d{2}(:\d{2})?$/;
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIME_PARTS_RE = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+const DISTANCE_RE = /^\d{1,4}(?:\.\d{1,2})?$/;
+
+const LONG_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+function formatTodayIso(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function isValidIsoDate(value: string): boolean {
+  const match = DATE_RE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
+/** Validates MM:SS or HH:MM:SS (with minutes/seconds < 60 and non-zero total) and normalizes to HH:MM:SS. */
+export function normalizeTimeGoal(raw: string): string | null {
+  const match = TIME_PARTS_RE.exec(raw.trim());
+  if (!match) return null;
+
+  const hasHours = match[3] !== undefined;
+  const hours = hasHours ? Number(match[1]) : 0;
+  const minutes = hasHours ? Number(match[2]) : Number(match[1]);
+  const seconds = hasHours ? Number(match[3]) : Number(match[2]);
+
+  if (minutes >= 60 || seconds >= 60) return null;
+  if (hours === 0 && minutes === 0 && seconds === 0) return null;
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
 
 // --- Input validation (never trust the client: values end up in the LLM prompt) ---
 
@@ -32,11 +69,11 @@ const cleanString = (value: unknown, maxLength: number): string =>
 
 export function parseGoalInput(
   body: unknown,
-  todayIso = format(new Date(), "yyyy-MM-dd"),
+  todayIso = formatTodayIso(),
 ): { value?: GoalInput; error?: string } {
   const data = isRecord(body) ? body : {};
   const raceDate = cleanString(data.raceDate, 10);
-  if (!DATE_RE.test(raceDate) || Number.isNaN(Date.parse(raceDate))) {
+  if (!isValidIsoDate(raceDate)) {
     return { error: "Invalid race date" };
   }
   if (raceDate < todayIso) {
@@ -54,15 +91,21 @@ export function parseGoalInput(
   }
 
   const manual = isRecord(data.manualFitness) ? data.manualFitness : {};
+  const rawFrequency = cleanString(manual.frequency, 60);
+  const rawDistance = cleanString(manual.distance, 10);
+  const rawTime = cleanString(manual.time, 10);
+
   return {
     value: {
       raceDate,
       raceLength,
       sessionsPerWeek,
       manualFitness: {
-        frequency: cleanString(manual.frequency, 60),
-        distance: cleanString(manual.distance, 10),
-        time: cleanString(manual.time, 10),
+        frequency: (MANUAL_FREQUENCIES as readonly string[]).includes(rawFrequency)
+          ? rawFrequency
+          : "",
+        distance: DISTANCE_RE.test(rawDistance) && Number(rawDistance) > 0 ? rawDistance : "",
+        time: normalizeTimeGoal(rawTime) ? rawTime : "",
       },
     },
   };
@@ -70,28 +113,34 @@ export function parseGoalInput(
 
 export function parsePlanInput(
   body: unknown,
-  todayIso = format(new Date(), "yyyy-MM-dd"),
+  todayIso = formatTodayIso(),
 ): { value?: PlanInput; error?: string } {
   const goal = parseGoalInput(body, todayIso);
   if (!goal.value) return { error: goal.error };
 
   const data = isRecord(body) ? body : {};
-  const timeGoal = cleanString(data.timeGoal, 8);
-  if (!TIME_RE.test(timeGoal)) {
+  const rawTimeGoal = cleanString(data.timeGoal, 8);
+  const normalized = normalizeTimeGoal(rawTimeGoal);
+  if (!normalized) {
     return { error: "Invalid time goal (expected MM:SS or HH:MM:SS)" };
   }
-  return { value: { ...goal.value, timeGoal } };
+  return { value: { ...goal.value, timeGoal: normalized } };
 }
 
 // --- Prompt helpers ---
 
 const formatPace = (metersPerSecond: number) => {
-  if (!metersPerSecond || !Number.isFinite(metersPerSecond)) return null;
+  if (!metersPerSecond || !Number.isFinite(metersPerSecond) || metersPerSecond <= 0) return null;
   const secsPerKm = 1000 / metersPerSecond;
   const min = Math.floor(secsPerKm / 60);
   const sec = Math.floor(secsPerKm % 60);
   return `${min}:${String(sec).padStart(2, "0")}/km`;
 };
+
+function formatDateSafe(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "Unknown date" : LONG_DATE_FORMATTER.format(date);
+}
 
 // Activity names are user-controlled: strip line breaks and cap length to limit prompt injection.
 const safeName = (name: string) => cleanString(name, 80);
@@ -99,7 +148,7 @@ const safeName = (name: string) => cleanString(name, 80);
 function summarizeRuns(runs: RunSummary[], detailed: boolean): string {
   return runs
     .map((a) => {
-      let summary = `- ${format(new Date(a.start_date), "MMM d, yyyy")}: "${safeName(a.name)}" - ${(a.distance / 1000).toFixed(2)}km in ${Math.round(a.moving_time / 60)} mins`;
+      let summary = `- ${formatDateSafe(a.start_date)}: "${safeName(a.name)}" - ${(a.distance / 1000).toFixed(2)}km in ${Math.round(a.moving_time / 60)} mins`;
       if (a.average_heartrate) summary += ` (Avg HR: ${a.average_heartrate} bpm)`;
       if (!detailed) return summary;
 
@@ -122,7 +171,7 @@ const describeManualFitness = (m: ManualFitness) => ({
   time: m.time || "Not specified",
 });
 
-const today = () => format(new Date(), "MMM d, yyyy");
+const today = () => LONG_DATE_FORMATTER.format(new Date());
 
 export function buildPlanPrompt(input: PlanInput, runs: RunSummary[], zones: unknown): string {
   const { raceDate, raceLength, timeGoal, sessionsPerWeek } = input;
@@ -191,3 +240,5 @@ ${fitnessContext}
 Calculate a realistic but challenging target finish time for this ${raceLength} race.
 Reply ONLY with the suggested time in HH:MM:SS format (e.g., "00:45:30" or "01:45:00"). Do not add any extra text, explanation, or markdown formatting.`;
 }
+
+export type { GoalInput, ManualFitness, PlanInput, RunSummary, StructuredPlan };

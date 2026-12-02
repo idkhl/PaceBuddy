@@ -11,10 +11,10 @@ import {
 import {
   buildPlanPrompt,
   buildSuggestTimePrompt,
+  normalizeTimeGoal,
   parseGoalInput,
   parsePlanInput,
   parseStructuredPlan,
-  TIME_RE,
 } from "../plan.ts";
 import { generateStructuredPlan, generateText } from "../services/gemini.ts";
 
@@ -127,24 +127,37 @@ export function createPlansRouter(store: Store) {
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
 
+      const abortController = new AbortController();
+      const onClose = () => abortController.abort();
+      req.on("close", onClose);
+
       try {
-        const plan = await generateStructuredPlan(prompt, (progress) => {
-          if (!res.writableEnded) {
-            writeSseEvent(res, "progress", progress);
-          }
-        });
+        const plan = await generateStructuredPlan(
+          prompt,
+          (progress) => {
+            if (!res.writableEnded) {
+              writeSseEvent(res, "progress", progress);
+            }
+          },
+          abortController.signal,
+        );
         if (!res.writableEnded) {
           writeSseEvent(res, "done", { plan });
           res.end();
         }
       } catch (err) {
-        console.error("Error streaming plan:", describeError(err));
-        if (!res.writableEnded) {
-          writeSseEvent(res, "error", { error: "Failed to generate plan" });
-          res.end();
+        if (!abortController.signal.aborted) {
+          console.error("Error streaming plan:", describeError(err));
+          if (!res.writableEnded) {
+            writeSseEvent(res, "error", { error: "Failed to generate plan" });
+            res.end();
+          }
         }
+      } finally {
+        req.off("close", onClose);
       }
       return;
     }
@@ -165,8 +178,8 @@ export function createPlansRouter(store: Store) {
     const { session } = readSession(store, req);
     try {
       const raw = await generateText(buildSuggestTimePrompt(input, session?.runs ?? []));
-      const time = raw.replace(/["'`\s]/g, "");
-      if (!TIME_RE.test(time)) {
+      const time = normalizeTimeGoal(raw.replace(/["'`\s]/g, ""));
+      if (!time) {
         console.error("Unexpected time suggestion format:", raw.slice(0, 100));
         return res.status(502).json({ error: "The AI returned an invalid time" });
       }

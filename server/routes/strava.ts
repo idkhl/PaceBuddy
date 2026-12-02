@@ -31,12 +31,7 @@ export function createStravaRouter(store: Store) {
       existing.strava_fetched_at &&
       Date.now() - existing.strava_fetched_at < STRAVA_CACHE_TTL_MS
     ) {
-      return res.json({
-        activities: existing.runs,
-        zones: existing.zones ?? null,
-        cached: true,
-        fetchedAt: existing.strava_fetched_at,
-      });
+      return res.json({ activities: existing.runs });
     }
 
     let session;
@@ -50,9 +45,9 @@ export function createStravaRouter(store: Store) {
     try {
       const { activities, zones } = await fetchAthleteActivitiesAndZones(session.access_token);
       const fetchedAt = Date.now();
-      // Keep them server-side so the Gemini prompts use trusted data and future loads hit cache
+      // Keep runs & zones server-side so Gemini prompts use trusted data and future loads hit cache
       store.sessions.updateStravaData(sessionId, { runs: activities, zones, fetchedAt });
-      res.json({ activities, zones, cached: false, fetchedAt });
+      res.json({ activities });
     } catch (err) {
       console.error("Error fetching activities:", describeError(err));
       res.status(500).json({ error: "Failed to fetch activities" });

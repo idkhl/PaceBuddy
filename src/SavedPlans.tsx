@@ -52,6 +52,8 @@ export default function SavedPlans() {
     }
 
     let active = true;
+    setLoading(true);
+    setError("");
     (async () => {
       try {
         const data = await api.getSavedPlans();
@@ -105,11 +107,9 @@ export default function SavedPlans() {
     setBusyId(id);
     try {
       await api.deletePlan(id);
-      setPlans((prev) => {
-        const remaining = prev.filter((p) => p.id !== id);
-        setSelectedPlan((curr) => (curr?.id === id ? remaining[0] ?? null : curr));
-        return remaining;
-      });
+      const remaining = plans.filter((p) => p.id !== id);
+      setPlans(remaining);
+      setSelectedPlan((curr) => (curr?.id === id ? remaining[0] ?? null : curr));
       setConfirmDeleteId(null);
       toast.info("Plan deleted.");
     } catch (err: unknown) {
@@ -296,14 +296,14 @@ export default function SavedPlans() {
                           >
                             Cancel
                           </BrutalButton>
-                          <button
-                            type="button"
+                          <BrutalButton
+                            variant="danger"
+                            size="xs"
                             disabled={isBusy}
                             onClick={() => handleDelete(plan.id)}
-                            className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg border-2 border-foreground shadow-brutal-sm cursor-pointer disabled:opacity-50"
                           >
                             {isBusy ? "Deleting..." : "Delete"}
-                          </button>
+                          </BrutalButton>
                         </div>
                       </div>
                     )}

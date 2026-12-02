@@ -11,12 +11,26 @@ import {
 import { describeError, readSession, type Store } from "../middleware.ts";
 import { exchangeAuthorizationCode } from "../services/strava.ts";
 
+function escapeHtml(text: string): string {
+  return text.replace(
+    /[&<>"']/g,
+    (ch) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch,
+  );
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
 /** Small HTML page used as the OAuth popup result. Uses an external script for strict CSP. */
 function oauthResultPage(type: "OAUTH_AUTH_SUCCESS" | "OAUTH_AUTH_ERROR", message: string) {
   return `<!doctype html>
 <html>
 <body data-oauth-type="${type}">
-  <p>${message}</p>
+  <p>${escapeHtml(message)}</p>
   <script src="/oauth-callback.js"></script>
 </body>
 </html>`;
@@ -31,7 +45,7 @@ export function createAuthRouter(store: Store) {
       return res.status(500).json({ error: "STRAVA_CLIENT_ID not configured" });
     }
 
-    const appUrl = process.env.APP_URL || `http://localhost:${PORT}`;
+    const appUrl = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
     const redirectUri = `${appUrl}/auth/callback`;
 
     // Anti-CSRF: random state bound to this browser, checked in the callback.
@@ -59,18 +73,31 @@ export function createAuthRouter(store: Store) {
       return res.send(oauthResultPage("OAUTH_AUTH_ERROR", "Authentication failed or was cancelled."));
     }
 
-    if (!expectedState || typeof state !== "string" || state !== expectedState) {
+    if (
+      typeof expectedState !== "string" ||
+      typeof state !== "string" ||
+      !safeEqual(state, expectedState)
+    ) {
       return res
         .status(400)
         .send(oauthResultPage("OAUTH_AUTH_ERROR", "Invalid authentication state. Please try again."));
     }
 
     if (!code || typeof code !== "string") {
-      return res.status(400).send("Missing authorization code");
+      return res
+        .status(400)
+        .send(oauthResultPage("OAUTH_AUTH_ERROR", "Missing authorization code. Please try again."));
     }
 
     try {
       const tokens = await exchangeAuthorizationCode(code);
+
+      // Remove any previous session row for this browser before issuing a fresh session ID
+      const previousSessionId = req.cookies?.[SESSION_COOKIE];
+      if (typeof previousSessionId === "string") {
+        store.sessions.delete(previousSessionId);
+      }
+
       const sessionId = crypto.randomBytes(32).toString("base64url");
       store.sessions.set(sessionId, tokens, SESSION_TTL_MS);
 
@@ -83,7 +110,11 @@ export function createAuthRouter(store: Store) {
       );
     } catch (err) {
       console.error("Error exchanging token:", describeError(err));
-      res.status(500).send("Failed to exchange authorization code");
+      res
+        .status(500)
+        .send(
+          oauthResultPage("OAUTH_AUTH_ERROR", "Failed to complete Strava login. Please try again."),
+        );
     }
   });
 

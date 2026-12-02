@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildPlanPrompt,
   buildSuggestTimePrompt,
+  normalizeTimeGoal,
   parseGoalInput,
   parsePlanInput,
   parseStructuredPlan,
@@ -26,12 +27,15 @@ describe("parseGoalInput", () => {
     expect(res.value).toEqual(validGoal);
   });
 
-  it("rejects invalid dates and past dates", () => {
+  it("rejects invalid dates, calendar overflows, and past dates", () => {
     expect(parseGoalInput({ ...validGoal, raceDate: "not-a-date" }, "2026-12-01").error).toMatch(
       /date/i,
     );
     expect(parseGoalInput({ ...validGoal, raceDate: "" }, "2026-12-01").error).toMatch(/date/i);
     expect(parseGoalInput({ ...validGoal, raceDate: "2027-99-99" }, "2026-12-01").error).toMatch(
+      /date/i,
+    );
+    expect(parseGoalInput({ ...validGoal, raceDate: "2027-02-31" }, "2026-12-01").error).toMatch(
       /date/i,
     );
     expect(parseGoalInput({ ...validGoal, raceDate: "2026-11-30" }, "2026-12-01").error).toMatch(
@@ -60,7 +64,7 @@ describe("parseGoalInput", () => {
     );
   });
 
-  it("sanitizes newlines and truncates manual fitness fields", () => {
+  it("drops invalid or injected manual fitness fields", () => {
     const res = parseGoalInput(
       {
         ...validGoal,
@@ -72,9 +76,11 @@ describe("parseGoalInput", () => {
       },
       "2026-12-01",
     );
-    expect(res.value?.manualFitness.frequency).not.toContain("\n");
-    expect(res.value?.manualFitness.distance).toHaveLength(10);
-    expect(res.value?.manualFitness.time).not.toContain("\n");
+    expect(res.value?.manualFitness).toEqual({
+      frequency: "",
+      distance: "",
+      time: "",
+    });
   });
 
   it("handles non-object bodies safely", () => {
@@ -83,17 +89,18 @@ describe("parseGoalInput", () => {
   });
 });
 
-describe("parsePlanInput", () => {
-  it("accepts MM:SS and HH:MM:SS time goals", () => {
+describe("parsePlanInput & normalizeTimeGoal", () => {
+  it("normalizes valid MM:SS and H:MM:SS / HH:MM:SS time goals to HH:MM:SS", () => {
     expect(parsePlanInput({ ...validGoal, timeGoal: "45:00" }, "2026-12-01").value?.timeGoal).toBe(
-      "45:00",
+      "00:45:00",
     );
     expect(
       parsePlanInput({ ...validGoal, timeGoal: "00:45:00" }, "2026-12-01").value?.timeGoal,
     ).toBe("00:45:00");
+    expect(normalizeTimeGoal("1:45:00")).toBe("01:45:00");
   });
 
-  it("rejects invalid time goals", () => {
+  it("rejects invalid, zero, or out-of-range time goals", () => {
     expect(parsePlanInput({ ...validGoal, timeGoal: "--:--" }, "2026-12-01").error).toMatch(
       /time goal/i,
     );
@@ -101,6 +108,15 @@ describe("parsePlanInput", () => {
       /time goal/i,
     );
     expect(parsePlanInput({ ...validGoal, timeGoal: "" }, "2026-12-01").error).toMatch(
+      /time goal/i,
+    );
+    expect(parsePlanInput({ ...validGoal, timeGoal: "00:00:00" }, "2026-12-01").error).toMatch(
+      /time goal/i,
+    );
+    expect(parsePlanInput({ ...validGoal, timeGoal: "01:75:00" }, "2026-12-01").error).toMatch(
+      /time goal/i,
+    );
+    expect(parsePlanInput({ ...validGoal, timeGoal: "00:45:99" }, "2026-12-01").error).toMatch(
       /time goal/i,
     );
   });

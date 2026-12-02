@@ -83,6 +83,9 @@ async function startServer() {
   app.use(createAuthRouter(store));
   app.use(createPlansRouter(store));
   app.use(createStravaRouter(store));
+  app.all("/api/*", (_req, res) => {
+    res.status(404).json({ error: "Not found" });
+  });
 
   // Serve static files / SPA fallback in production, Vite middleware in dev
   if (!IS_PRODUCTION) {
@@ -108,11 +111,22 @@ async function startServer() {
     );
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceExit = setTimeout(() => {
+      server.closeAllConnections?.();
+      store.close();
+      process.exit(0);
+    }, 5_000).unref();
+
     server.close(() => {
+      clearTimeout(forceExit);
       store.close();
       process.exit(0);
     });
+    server.closeIdleConnections?.();
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

@@ -1,4 +1,3 @@
-import axios from "axios";
 import type { NextFunction, Request, Response } from "express";
 import { SESSION_COOKIE } from "./config.ts";
 import type { createDatabase, Session } from "./db.ts";
@@ -10,11 +9,8 @@ export interface AuthenticatedRequest extends Request {
   session: Session;
 }
 
-/** Log only safe parts of an error. Axios errors embed the request config (tokens, client_secret). */
+/** Log only safe parts of an error without leaking internals or secrets. */
 export function describeError(err: unknown) {
-  if (axios.isAxiosError(err)) {
-    return { message: err.message, status: err.response?.status, data: err.response?.data };
-  }
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -140,7 +136,23 @@ export function rateLimit({
 
 /** Global Express error handler so unexpected errors never leak stack traces. */
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
-  console.error("Unhandled server error:", describeError(err));
   if (res.headersSent) return;
+
+  // Preserve client errors from Express middleware (e.g. 400 invalid JSON, 413 payload too large)
+  const status =
+    typeof err === "object" &&
+    err !== null &&
+    "status" in err &&
+    typeof (err as { status: unknown }).status === "number"
+      ? (err as { status: number }).status
+      : 500;
+
+  if (status >= 400 && status < 500) {
+    return res
+      .status(status)
+      .json({ error: status === 413 ? "Payload too large" : "Invalid request payload" });
+  }
+
+  console.error("Unhandled server error:", describeError(err));
   res.status(500).json({ error: "Internal server error" });
 }

@@ -15,6 +15,13 @@ export type RaceLength = (typeof RACE_DISTANCES)[number]["label"];
 
 export const RACE_LENGTHS: readonly RaceLength[] = RACE_DISTANCES.map((d) => d.label);
 
+export const MANUAL_FREQUENCIES = [
+  "0 times a week (Starting from scratch)",
+  "1-2 times a week",
+  "3-4 times a week",
+  "5+ times a week",
+] as const;
+
 export interface BestEffort {
   name: string;
   moving_time: number;

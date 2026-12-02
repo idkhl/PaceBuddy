@@ -24,10 +24,12 @@ export function PaceCalculator({ onApply }: PaceCalculatorProps) {
   const [recentSeconds, setRecentSeconds] = useState<string>("0");
   const [targetDist, setTargetDist] = useState<number>(10);
 
-  const recentTimeSecs =
-    Number(recentHours || 0) * 3600 +
-    Number(recentMinutes || 0) * 60 +
-    Number(recentSeconds || 0);
+  const h = Number(recentHours || 0);
+  const m = Number(recentMinutes || 0);
+  const s = Number(recentSeconds || 0);
+  const hasInvalidComponent =
+    !Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s) || h < 0 || m < 0 || s < 0;
+  const recentTimeSecs = hasInvalidComponent ? 0 : h * 3600 + m * 60 + s;
 
   const { estimatedTimeSecs, estimatedPaceSecs } = predictRiegelTime(
     recentTimeSecs,

@@ -25,6 +25,16 @@ interface GoalFormProps {
 const INPUT_CLASS =
   "w-full p-3.5 rounded-xl border-2 border-foreground focus:outline-none focus:ring-0 focus:shadow-primary focus:-translate-y-1 bg-surface transition-all text-sm font-bold text-foreground";
 
+const SESSIONS_OPTIONS = [1, 2, 3, 4, 5, 6, 7] as const;
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function GoalForm({
   expanded,
   onToggleExpanded,
@@ -89,7 +99,7 @@ export function GoalForm({
                 <input
                   id="goal-race-date"
                   type="date"
-                  min={new Date().toISOString().slice(0, 10)}
+                  min={getLocalTodayIso()}
                   value={raceDate}
                   onChange={(e) => onRaceDateChange(e.target.value)}
                   className={INPUT_CLASS}
@@ -158,19 +168,18 @@ export function GoalForm({
                 >
                   Sessions Per Week
                 </label>
-                <input
+                <select
                   id="goal-sessions"
-                  type="number"
-                  min={1}
-                  max={7}
                   value={sessionsPerWeek}
-                  onChange={(e) => {
-                    const parsed = Number(e.target.value);
-                    if (!Number.isFinite(parsed)) return;
-                    onSessionsPerWeekChange(Math.min(7, Math.max(1, Math.round(parsed))));
-                  }}
+                  onChange={(e) => onSessionsPerWeekChange(Number(e.target.value))}
                   className={INPUT_CLASS}
-                />
+                >
+                  {SESSIONS_OPTIONS.map((count) => (
+                    <option key={count} value={count}>
+                      {count} {count === 1 ? "session / week" : "sessions / week"}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 

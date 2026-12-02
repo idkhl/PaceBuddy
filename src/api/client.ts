@@ -1,9 +1,10 @@
-import type {
-  GoalInput,
-  PlanInput,
-  RunSummary,
-  StoredPlan,
-  StructuredPlan,
+import {
+  isStructuredPlan,
+  type GoalInput,
+  type PlanInput,
+  type RunSummary,
+  type StoredPlan,
+  type StructuredPlan,
 } from "../../shared/types.ts";
 
 export interface PlanStreamProgress {
@@ -109,31 +110,44 @@ async function generatePlanStream(
     }
     if (dataLines.length === 0) return;
 
-    const payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    } catch {
+      throw new ApiError("Received malformed data from server stream", 502);
+    }
+
     if (eventName === "progress" && onProgress) {
       onProgress({
         receivedChars: Number(payload.receivedChars ?? 0),
         weeksDetected: Number(payload.weeksDetected ?? 0),
       });
     } else if (eventName === "done") {
-      finalPlan = payload.plan as StructuredPlan;
+      if (!isStructuredPlan(payload.plan)) {
+        throw new ApiError("Server returned an invalid plan format", 502);
+      }
+      finalPlan = payload.plan;
     } else if (eventName === "error") {
       throw new ApiError(String(payload.error || "Failed to generate plan"), 502);
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-    const blocks = buffer.split(/\r?\n\r?\n/);
-    buffer = blocks.pop() ?? "";
-    for (const block of blocks) {
-      if (block.trim()) processBlock(block);
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) {
+        if (block.trim()) processBlock(block);
+      }
     }
+    if (buffer.trim()) processBlock(buffer);
+  } finally {
+    reader.releaseLock();
   }
-  if (buffer.trim()) processBlock(buffer);
 
   if (!finalPlan) {
     throw new ApiError("Stream ended before the plan completed", 502);
@@ -146,7 +160,7 @@ export const api = {
   getAuthUrl: () => requestJson<{ url: string }>("/api/auth/url"),
   logout: () => sendJson<{ success: boolean }>("POST", "/api/auth/logout"),
   getActivities: (refresh = false) =>
-    requestJson<{ activities: RunSummary[]; zones: unknown; cached?: boolean; fetchedAt?: number }>(
+    requestJson<{ activities: RunSummary[] }>(
       refresh ? "/api/strava/activities?refresh=true" : "/api/strava/activities",
     ),
   getSavedPlans: () => requestJson<StoredPlan[]>("/api/plans"),

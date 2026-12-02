@@ -29,6 +29,8 @@ export interface AppStateContextValue {
   // Generated Plan & UI state
   plan: StructuredPlan | null;
   setPlan: (plan: StructuredPlan | null) => void;
+  planSaved: boolean;
+  setPlanSaved: (saved: boolean) => void;
   isGoalExpanded: boolean;
   setIsGoalExpanded: (expanded: boolean) => void;
   isOverviewExpanded: boolean;

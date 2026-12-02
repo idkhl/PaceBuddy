@@ -41,6 +41,8 @@ export default function App() {
     setManualFitness,
     plan,
     setPlan,
+    planSaved,
+    setPlanSaved,
     isGoalExpanded,
     setIsGoalExpanded,
     isOverviewExpanded,
@@ -63,11 +65,12 @@ export default function App() {
   };
 
   const handleSavePlan = async () => {
-    if (!plan || !isAuthenticated) return;
+    if (!plan || !isAuthenticated || planSaved) return;
     setSavingPlan(true);
     try {
       const title = `${raceLength} Plan - Goal: ${timeGoal}`;
       await api.savePlan(title, JSON.stringify(plan));
+      setPlanSaved(true);
       toast.success("Plan saved to your library!");
     } catch (err: unknown) {
       toast.error(getErrorMessage(err, "Could not save plan."));
@@ -96,6 +99,7 @@ export default function App() {
         (progress) => setStreamProgress(progress),
       );
       setPlan(nextPlan);
+      setPlanSaved(false);
       setIsGoalExpanded(false);
       setIsOverviewExpanded(true);
       setCurrentTipIndex(0);
@@ -224,6 +228,7 @@ export default function App() {
             progress={streamProgress}
             canSave={Boolean(isAuthenticated)}
             saving={savingPlan}
+            saved={planSaved}
             onSave={handleSavePlan}
           />
         </div>

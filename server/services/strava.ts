@@ -1,10 +1,10 @@
-import axios from "axios";
 import type { BestEffort, RunSummary } from "../../shared/types.ts";
 import type { Session } from "../db.ts";
 import { describeError, type Store } from "../middleware.ts";
 
 const STRAVA_TOKEN_URL = "https://www.strava.com/oauth/token";
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
+const STRAVA_TIMEOUT_MS = 10_000;
 const RUN_SPORT_TYPES = new Set(["Run", "TrailRun", "VirtualRun"]);
 
 export interface StravaActivityPayload {
@@ -30,7 +30,55 @@ export interface StravaTokenExchangeResult {
   athlete_id: string;
 }
 
-export function isRunningActivity(activity: Pick<StravaActivityPayload, "type" | "sport_type">): boolean {
+interface StravaTokenPayload {
+  access_token?: unknown;
+  refresh_token?: unknown;
+  expires_at?: unknown;
+  athlete?: { id?: unknown };
+}
+
+function getStravaCredentials(): { clientId: string; clientSecret: string } {
+  const clientId = process.env.STRAVA_CLIENT_ID;
+  const clientSecret = process.env.STRAVA_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    throw new Error("Strava credentials not configured");
+  }
+  return { clientId, clientSecret };
+}
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(STRAVA_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`Strava API error (${res.status})`);
+  }
+  return (await res.json()) as T;
+}
+
+function parseTokenFields(payload: StravaTokenPayload): {
+  access_token: string;
+  refresh_token: string;
+  expires_at: number;
+} {
+  const { access_token, refresh_token, expires_at } = payload;
+  if (
+    typeof access_token !== "string" ||
+    !access_token ||
+    typeof refresh_token !== "string" ||
+    !refresh_token ||
+    typeof expires_at !== "number" ||
+    !Number.isFinite(expires_at)
+  ) {
+    throw new Error("Strava returned an invalid token payload");
+  }
+  return { access_token, refresh_token, expires_at };
+}
+
+export function isRunningActivity(
+  activity: Pick<StravaActivityPayload, "type" | "sport_type">,
+): boolean {
   if (activity.sport_type) return RUN_SPORT_TYPES.has(activity.sport_type);
   return activity.type === "Run";
 }
@@ -58,29 +106,27 @@ export function toRunSummary(run: StravaActivityPayload): RunSummary {
 }
 
 export async function exchangeAuthorizationCode(code: string): Promise<StravaTokenExchangeResult> {
-  const clientId = process.env.STRAVA_CLIENT_ID;
-  const clientSecret = process.env.STRAVA_CLIENT_SECRET;
-  if (!clientId || !clientSecret) {
-    throw new Error("Strava credentials not configured");
-  }
+  const { clientId, clientSecret } = getStravaCredentials();
 
-  const tokenResponse = await axios.post(STRAVA_TOKEN_URL, {
-    client_id: clientId,
-    client_secret: clientSecret,
-    code,
-    grant_type: "authorization_code",
+  const data = await fetchJson<StravaTokenPayload>(STRAVA_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+      grant_type: "authorization_code",
+    }),
   });
 
-  const { access_token, refresh_token, expires_at, athlete } = tokenResponse.data;
-  if (!athlete?.id) {
+  const tokens = parseTokenFields(data);
+  if (data.athlete?.id === undefined || data.athlete?.id === null) {
     throw new Error("Strava response did not include an athlete id");
   }
 
   return {
-    access_token: String(access_token),
-    refresh_token: String(refresh_token),
-    expires_at: Number(expires_at),
-    athlete_id: String(athlete.id),
+    ...tokens,
+    athlete_id: String(data.athlete.id),
   };
 }
 
@@ -99,18 +145,19 @@ export async function ensureFreshToken(
   if (existing) return existing;
 
   const refreshPromise = (async () => {
-    const refreshResponse = await axios.post(STRAVA_TOKEN_URL, {
-      client_id: process.env.STRAVA_CLIENT_ID,
-      client_secret: process.env.STRAVA_CLIENT_SECRET,
-      grant_type: "refresh_token",
-      refresh_token: session.refresh_token,
+    const { clientId, clientSecret } = getStravaCredentials();
+    const data = await fetchJson<StravaTokenPayload>(STRAVA_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: session.refresh_token,
+      }),
     });
 
-    const tokens = {
-      access_token: String(refreshResponse.data.access_token),
-      refresh_token: String(refreshResponse.data.refresh_token),
-      expires_at: Number(refreshResponse.data.expires_at),
-    };
+    const tokens = parseTokenFields(data);
     store.sessions.updateTokens(sessionId, tokens);
     return { ...session, ...tokens };
   })();
@@ -127,31 +174,29 @@ export async function fetchAthleteActivitiesAndZones(accessToken: string): Promi
   activities: RunSummary[];
   zones: unknown;
 }> {
-  const client = axios.create({
-    baseURL: STRAVA_API_BASE,
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  const authHeaders = { Authorization: `Bearer ${accessToken}` };
 
-  let zones: unknown = null;
-  try {
-    const zonesResponse = await client.get("/athlete/zones");
-    zones = zonesResponse.data;
-  } catch (err) {
-    console.error("Failed to fetch zones:", describeError(err));
-  }
+  const [zones, rawActivities] = await Promise.all([
+    fetchJson<unknown>(`${STRAVA_API_BASE}/athlete/zones`, { headers: authHeaders }).catch(
+      (err) => {
+        console.error("Failed to fetch zones:", describeError(err));
+        return null;
+      },
+    ),
+    fetchJson<StravaActivityPayload[]>(`${STRAVA_API_BASE}/athlete/activities?per_page=30`, {
+      headers: authHeaders,
+    }),
+  ]);
 
-  const activitiesResponse = await client.get<StravaActivityPayload[]>("/athlete/activities", {
-    params: { per_page: 30 },
-  });
-
-  const runs = activitiesResponse.data.filter(isRunningActivity);
+  const runs = rawActivities.filter(isRunningActivity);
 
   // Fetch detailed data for the 5 most recent runs to get best efforts and GAP
   const detailedRuns = await Promise.all(
     runs.slice(0, 5).map(async (run) => {
       try {
-        const detailResponse = await client.get<StravaActivityPayload>(`/activities/${run.id}`);
-        return detailResponse.data;
+        return await fetchJson<StravaActivityPayload>(`${STRAVA_API_BASE}/activities/${run.id}`, {
+          headers: authHeaders,
+        });
       } catch (err) {
         console.error(`Failed to fetch details for activity ${run.id}:`, describeError(err));
         return run;

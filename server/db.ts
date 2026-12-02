@@ -2,8 +2,6 @@ import Database from "better-sqlite3";
 import type { RunSummary, StoredPlan } from "../shared/types.ts";
 import { createSecretCipher } from "./crypto.ts";
 
-export type { StoredPlan };
-
 export interface Session {
   access_token: string;
   refresh_token: string;
@@ -41,6 +39,7 @@ export function createDatabase(dbPath: string, options?: { secret?: string }) {
   const db = new Database(dbPath);
   if (dbPath !== ":memory:") {
     db.pragma("journal_mode = WAL");
+    db.pragma("busy_timeout = 5000");
   }
 
   db.exec(`

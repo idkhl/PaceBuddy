@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes } from "react";
 
-type Variant = "primary" | "secondary" | "surface" | "ghost" | "dashed";
+type Variant = "primary" | "secondary" | "surface" | "ghost" | "dashed" | "danger";
 type Size = "xs" | "sm" | "md" | "lg";
 
 export interface BrutalButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -20,10 +20,12 @@ const VARIANT_CLASSES: Record<Variant, string> = {
     "bg-surface text-foreground/70 hover:text-foreground border-transparent hover:border-foreground hover:-translate-y-0.5 hover:shadow-brutal active:translate-y-0 active:shadow-none",
   dashed:
     "bg-foreground/10 hover:bg-foreground/20 border-dashed border-foreground/50 hover:border-foreground text-foreground/80",
+  danger:
+    "bg-rose-600 hover:bg-rose-700 text-white border-foreground shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs active:translate-y-1 active:shadow-none",
 };
 
 const SIZE_CLASSES: Record<Size, string> = {
-  xs: "text-xs font-bold border-2 px-3 py-1.5 rounded-lg gap-1.5 shadow-brutal-sm hover:translate-y-px hover:shadow-brutal-xs",
+  xs: "text-xs font-bold border-2 px-3 py-1.5 rounded-lg gap-1.5",
   sm: "text-sm font-bold border-2 px-3.5 py-2 rounded-xl gap-2",
   md: "text-sm font-black border-2 px-4 py-2.5 rounded-xl gap-2",
   lg: "text-lg font-black border-4 px-4 py-4 rounded-xl gap-2",

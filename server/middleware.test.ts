@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 import { SESSION_COOKIE } from "./config.ts";
 import { createDatabase } from "./db.ts";
-import { CSRF_HEADER_VALUE, csrfProtection, rateLimit } from "./middleware.ts";
+import { CSRF_HEADER_VALUE, csrfProtection, errorHandler, rateLimit } from "./middleware.ts";
 
 function makeReq(overrides: {
   method?: string;
@@ -215,5 +215,17 @@ describe("rateLimit", () => {
     // Filling past maxKeys evicts the oldest key without throwing
     mw(makeReq({ ip: "10.0.0.2", query: { refresh: "true" } }), makeRes(), vi.fn());
     mw(makeReq({ ip: "10.0.0.3", query: { refresh: "true" } }), makeRes(), vi.fn());
+  });
+});
+
+describe("errorHandler", () => {
+  it("returns 400/413 for client body-parser errors instead of 500", () => {
+    const res400 = makeRes();
+    errorHandler(Object.assign(new SyntaxError("Unexpected token"), { status: 400 }), makeReq({}), res400, vi.fn());
+    expect(res400.statusCode).toBe(400);
+
+    const res413 = makeRes();
+    errorHandler(Object.assign(new Error("entity too large"), { status: 413 }), makeReq({}), res413, vi.fn());
+    expect(res413.statusCode).toBe(413);
   });
 });

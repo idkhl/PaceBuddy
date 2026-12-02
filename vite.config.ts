@@ -1,6 +1,5 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import path from "path";
 import { defineConfig } from "vite";
 
 // Note: never expose secrets (e.g. GEMINI_API_KEY) to the client via `define`.
@@ -8,11 +7,6 @@ import { defineConfig } from "vite";
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
-    resolve: {
-      alias: {
-        "@": path.resolve(__dirname, "."),
-      },
-    },
     build: {
       rollupOptions: {
         output: {
@@ -23,9 +17,6 @@ export default defineConfig(() => {
             }
             if (id.includes("react-dom") || id.includes("react-router") || id.includes("/react/")) {
               return "vendor-react";
-            }
-            if (id.includes("lucide-react")) {
-              return "vendor-icons";
             }
           },
         },

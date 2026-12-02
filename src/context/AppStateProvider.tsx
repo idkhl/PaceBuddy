@@ -27,6 +27,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // Generated plan & UI state
   const [plan, setPlan] = useState<StructuredPlan | null>(null);
+  const [planSaved, setPlanSaved] = useState(false);
   const [isGoalExpanded, setIsGoalExpanded] = useState(true);
   const [isOverviewExpanded, setIsOverviewExpanded] = useState(false);
   const [currentTipIndex, setCurrentTipIndex] = useState(0);
@@ -44,7 +45,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           setIsAuthenticated(false);
         } else {
           console.error("Failed to fetch activities", err);
-          if (refresh) toast.error("Could not refresh Strava runs.");
+          toast.error(refresh ? "Could not refresh Strava runs." : "Could not load Strava runs.");
         }
       } finally {
         setLoading(false);
@@ -59,6 +60,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const data = await api.getAuthStatus();
       setIsAuthenticated(data.authenticated);
       if (data.authenticated) {
+        setIsGuest(false);
         await fetchActivities(false);
       } else {
         setLoading(false);
@@ -105,6 +107,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setIsAuthenticated(false);
       setActivities([]);
       setPlan(null);
+      setPlanSaved(false);
       toast.info("Disconnected from Strava.");
     } catch (err) {
       console.error("Failed to logout", err);
@@ -117,6 +120,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const exitGuestMode = useCallback(() => {
     setIsGuest(false);
     setPlan(null);
+    setPlanSaved(false);
   }, []);
 
   return (
@@ -144,6 +148,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setManualFitness,
         plan,
         setPlan,
+        planSaved,
+        setPlanSaved,
         isGoalExpanded,
         setIsGoalExpanded,
         isOverviewExpanded,
